@@ -378,7 +378,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 2.7 (1 December 2026), tone sets 2: plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz.
+  <p class="caption" id="buildNote">Version 2.8 (3 December 2026), tone sets 2: plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -2824,9 +2824,13 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     const f = Array.from(e.dataTransfer.files).find((x) => /^video\//.test(x.type) || /\.(mov|mp4|m4v|webm)$/i.test(x.name));
     if (f) await camFromFile(f); else setStatus('Drop a video file (.mov, .mp4, .m4v or .webm).');
   });
+  // Set lid and Draw detection area sit in the folded Set up section under the picture, and pressing either can leave
+  // the top of the picture off the screen on a short window, just when the operator has to click on it. Bring it back.
+  const showPicture = () => document.querySelector('.camwrap').scrollIntoView({ block: 'nearest' });
   $('lidBtn').addEventListener('click', () => {
     CAM.pick = [];
     document.querySelector('.camwrap').classList.add('picking');
+    showPicture();
     setStatus('Click three points on the lid’s rim, spread well apart.');
   });
   $('camOverlay').addEventListener('click', (e) => {
@@ -2872,6 +2876,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   $('roiClear').addEventListener('click', () => { CAM.roi = null; applyRoi(); saveTuning(); setStatus('Detection area cleared: the whole frame is used.'); });
   $('roiBtn').addEventListener('click', () => {
     CAM.pick = null; CAM.roiArmed = true;
+    showPicture();
     document.querySelector('.camwrap').classList.add('picking');
     setStatus('Drag out the detection area on the video: press, drag to the opposite corner, release.');
   });
