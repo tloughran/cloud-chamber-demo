@@ -378,7 +378,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 2.8 (3 December 2026), tone sets 2: plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz.
+  <p class="caption" id="buildNote">Version 2.9 (3 December 2026), tone sets 2: plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -668,6 +668,9 @@ details.more[open] summary { margin-right: .4em; }
     const minRun = Math.max(3, Math.ceil((W / 2) / hop));
     const span = PACKET_SLOTS * W;
     const stats = { syncRuns: 0, valid: 0, rejected: 0, missed: 0 };
+    // Packets that failed the check, kept only to be studied afterwards (the run's CSV lists them): the seven tones as
+    // heard and where the packet began. They are never decoded, drawn or counted as tracks.
+    const rejects = [], REJECTS_KEPT = 5000;
     let lastSeq = -1;                   // sequence number of the last good packet
     let buf = new Float32Array(4 * W);  // audio not yet fully used; buf[0] is where the next window starts
     let len = pad;                      // starts with the leading silence
@@ -719,6 +722,7 @@ details.more[open] summary { margin-right: .4em; }
           stats.missed += missed;
         } else {
           stats.rejected++;
+          if (rejects.length < REJECTS_KEPT) rejects.push({ vals, at: s - pad });
         }
         h = Math.max(e, Math.round((s + span) / hop));
       }
@@ -742,7 +746,7 @@ details.more[open] summary { margin-right: .4em; }
       return scan(true);
     }
 
-    return { push, flush, stats };
+    return { push, flush, stats, rejects };
   }
 
   // Decode a whole recording at once: the stateful decoder, fed in one piece.
@@ -798,7 +802,9 @@ details.more[open] summary { margin-right: .4em; }
  *                          (at = packet start, in samples since the first sample heard; ch = the tone
  *                          plan it came in, 'plain' or 'musical')
  *   rx.stats               running counts { syncRuns, valid, rejected, missed }, all plans together
- *   rx.by                  the same per plan: rx.by.plain.packets, rx.by.plain.stats, and so for musical
+ *   rx.by                  the same per plan: rx.by.plain.packets, rx.by.plain.stats, and so for musical;
+ *                          rx.by.plain.rejects lists the packets that failed the check: { vals, at, level }
+ *   rx.mic                 while listening: the microphone's name and the settings the browser granted
  *
  * The receiver always listens for every tone plan (codec.js, PLANS) unless `plans` names fewer: one decoder
  * per plan on the same samples. It does not need to know which the sender uses; a plan nobody sends in stays at 0.
@@ -865,15 +871,16 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     const decs = names.map((name) => ({ name, dec: C.createDecoder(sampleRate, C.PLANS[name]) }));
     const stats = { syncRuns: 0, valid: 0, rejected: 0, missed: 0 };
     const by = {};
-    for (const d of decs) by[d.name] = { packets: [], stats: d.dec.stats };
-    const rx = { packets: [], stats, by, heard: 0, level: 0, t0: null, capture: null, feed, listen, close };
+    for (const d of decs) { by[d.name] = { packets: [], levels: [], stats: d.dec.stats, rejects: d.dec.rejects }; d.nRej = 0; }
+    const rx = { packets: [], stats, by, heard: 0, level: 0, t0: null, capture: null, mic: null, feed, listen, close };
     let stream = null, nodes = [], closed = false;
 
     function feed(samples) {
       let got = [];
       for (const d of decs) {
         const g = d.dec.push(samples);
-        for (const p of g) { p.ch = d.name; by[d.name].packets.push(p); }
+        for (const p of g) { p.ch = d.name; by[d.name].packets.push(p); by[d.name].levels.push(rx.level); }   // levels: loudness as each good packet arrived
+        for (; d.nRej < d.dec.rejects.length; d.nRej++) d.dec.rejects[d.nRej].level = rx.level;   // loudness when it was decided
         got = got.concat(g);
       }
       if (decs.length > 1) got.sort((a, b) => a.at - b.at);
@@ -900,6 +907,8 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
+      // What the browser actually granted (it may not honour the request above); the run's CSV records it.
+      try { const tr = stream.getAudioTracks()[0]; rx.mic = Object.assign({ label: tr.label }, tr.getSettings()); } catch (e) { rx.mic = null; }
       const src = ctx.createMediaStreamSource(stream);
       const mute = ctx.createGain();   // the tap must lead to the output to be run, but the microphone must not be played back
       mute.gain.value = 0;
@@ -1913,7 +1922,13 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   function hearTrack(p) {
     const last = state.rxLast[p.ch];
     let num;
-    if (last != null) num = last + p.missed + 1;
+    if (last != null) {
+      num = last + p.missed + 1;
+      // A set that loses 16 or more in a row comes back whole sixteens too low (Tom's run of 3 Dec: musical 72 was really
+      // 120). If the other set has kept count further on, it shows by how many sixteens.
+      const top = Math.max(0, ...Object.values(state.rxLast));
+      if (top > num) num += C.GRID * Math.floor((top - num + C.GRID / 2 - 1) / C.GRID);
+    }
     else {
       const top = Math.max(0, ...Object.values(state.rxLast));
       num = p.S + 1 + (top ? C.GRID * Math.round((top - (p.S + 1)) / C.GRID) : 0);
@@ -1981,12 +1996,29 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       if (b) { head[ch + '_received'] = b.packets.length; head[ch + '_rejected'] = b.stats.rejected; head[ch + '_missed_at_least'] = b.stats.missed; }
     }
     if (!state.rx && state.recovered) { head.received = state.recovered.packets.length; head.rejected = state.recovered.stats.rejected; }
+    const clean = (x) => String(x == null ? '' : x).replace(/[,\r\n]/g, ' ');
+    if (d.role !== 'recv') head.held_note = soundPlans().includes('musical') ? ($('drone').checked ? 'on' : 'off') : 'not used';
+    if (state.ctx) head.audio_sample_rate = state.ctx.sampleRate;
+    if (state.rx) {
+      const mean = (list) => (list.length ? (list.reduce((s, x) => s + x, 0) / list.length).toFixed(4) : '');
+      for (const ch of CH_NAMES) { const b = state.rx.by[ch]; if (b) { head[ch + '_mean_level_received'] = mean(b.levels); head[ch + '_mean_level_rejected'] = mean(b.rejects.map((j) => j.level || 0)); } }
+      const m = state.rx.mic;
+      if (m) { head.microphone = clean(m.label); head.mic_echo_cancellation = clean(m.echoCancellation); head.mic_noise_suppression = clean(m.noiseSuppression); head.mic_auto_gain = clean(m.autoGainControl); head.mic_sample_rate = clean(m.sampleRate); }
+    }
     for (const k in head) rows.push(`# ${k},${head[k]}`);
     rows.push('list,number,column,row,direction,length,plain,musical,heard_at_s');
     for (const t of d.sent || []) rows.push(['sent', ...t, '', '', ''].join(','));
     for (const r of d.received || []) {
       const h = state.heard.get(r[0]);
       rows.push(['received', r[0], r[1], r[2], r[3], r[4], r[5] & 1, r[5] >> 1, h && h.at != null ? (h.at / state.ctx.sampleRate).toFixed(2) : ''].join(','));
+    }
+    // Packets that failed the check, for finding out what spoils them. Readers of the track rows skip these lines.
+    if (state.rx) {
+      let any = false;
+      for (const ch of CH_NAMES) for (const j of (state.rx.by[ch] ? state.rx.by[ch].rejects : [])) {
+        if (!any) { rows.push('# rejected rows hold: list,set,heard_at_s,level,then the seven tones as heard (column,row,direction,length,sequence,check 1,check 2). A value outside 0 to 15 is not a data tone'); any = true; }
+        rows.push(['rejected', ch, (j.at / state.ctx.sampleRate).toFixed(2), j.level != null ? j.level.toFixed(4) : '', ...j.vals].join(','));
+      }
     }
     return rows.join('\n') + '\n';
   }
