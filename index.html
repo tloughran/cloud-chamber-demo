@@ -60,6 +60,30 @@ body[data-view="audience"] .stats, body[data-view="audience"] .status { font-siz
 body[data-view="audience"] #controls .ctl.aud { font-size: 1.3rem; }
 body[data-view="audience"] meter#level { width: 320px; height: 1.4em; }
 body[data-view="audience"] .legend { font-size: 1.15rem; }
+/* The build number, small, in a corner of Audience view (v2.10), so two laptops can be compared at a glance. Filled from #buildNote. */
+#audVer { display: none; position: fixed; top: 6px; right: 10px; z-index: 5; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+body[data-view="audience"] #audVer { display: block; }
+/* Show layout (v2.10): Audience view on a two-device page fills one screen with two panels and nothing to scroll.
+   A sender with a camera or video picture shows 1 and 2; a receiver shows 3 and 4. The large titles come from data-aud on each h2.
+   Canvases are letterboxed with object-fit, so nothing here depends on the height of the lines above the panels. */
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) main { height: 100vh; display: flex; flex-direction: column; padding: 8px 16px; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) h1 { display: none; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) section { margin-top: 8px; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) #controls .ctl.aud, body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .status, body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .stats, body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .legend { font-size: 1rem; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .status { min-height: 0; margin: 6px 0 0; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) meter#level { width: 200px; height: 1.1em; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .stats { margin: 6px 0 0; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) #chain { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr) auto; gap: 10px 12px; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) #chain .grid { display: contents; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) #chain .panel { display: flex; flex-direction: column; min-height: 0; margin: 0 !important; padding: 10px; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden])))[data-role="send"] #chain .panel:has(#sound) { display: none; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) #chain .panel > h2 { font-size: 0; margin: 0 0 6px; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) #chain .panel > h2::before { content: attr(data-aud); font-size: clamp(1.4rem, 3.4vh, 2.2rem); }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) #chain .panel > canvas { flex: 1 1 0; min-height: 0; width: 100%; max-width: none; aspect-ratio: auto; object-fit: contain; border: none; background: transparent; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .camwrap { flex: 1 1 0; min-height: 0; width: 100% !important; max-width: none; aspect-ratio: auto !important; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .camwrap video { position: absolute; inset: 0; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .camwrap video, body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .camwrap canvas { object-fit: contain; }
+body[data-view="audience"]:is([data-role="recv"], [data-role="send"]:has(#camPanel:not([hidden]))) .legend { grid-column: 1 / -1; margin: 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
 canvas { display: block; width: 100%; max-width: 360px; height: auto; aspect-ratio: 1 / 1; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
@@ -99,6 +123,7 @@ details.more[open] summary { margin-right: .4em; }
 </head>
 <body>
 <a class="skip" href="#controls">Skip to controls</a>
+<span id="audVer" aria-hidden="true"></span>
 <main>
   <h1>Cloud chamber round trip</h1>
   <p class="lede">
@@ -211,7 +236,7 @@ details.more[open] summary { margin-right: .4em; }
       <output id="headOut" for="head">0 of 0 tracks</output>
     </div>
     <div class="panel" id="camPanel" style="margin-bottom: 16px" hidden>
-      <h2 id="camTitle">0 · Live camera</h2>
+      <h2 id="camTitle" data-aud="1 Live chamber">0 · Live camera</h2>
       <div class="camwrap">
         <video id="camVid" muted playsinline autoplay aria-label="Live camera view of the chamber."></video>
         <canvas id="camOverlay" width="960" height="540" aria-hidden="true"></canvas>
@@ -252,20 +277,20 @@ details.more[open] summary { margin-right: .4em; }
     </div>
     <div class="grid">
       <div class="panel tx-only">
-        <h2>1 · Chamber (the camera’s view)</h2>
+        <h2 data-aud="2 Trails sent">1 · Chamber (the camera’s view)</h2>
         <canvas id="chamber" width="360" height="360" role="img" aria-label="Chamber view. Tracks appear here as they happen."></canvas>
         <div class="toggles"><button type="button" class="copyBtn" data-cv="chamber">Copy this plot</button></div>
         <div class="caption" id="capChamber"></div>
       </div>
       <div class="panel">
-        <h2 id="soundTitle">2 · Sound (what is played)</h2>
+        <h2 id="soundTitle" data-aud="3 Sound heard">2 · Sound (what is played)</h2>
         <canvas id="sound" width="360" height="360" role="img" aria-label="Sound timeline. Each dot is a tone that is played."></canvas>
         <div class="toggles"><button type="button" class="copyBtn" data-cv="sound">Copy this plot</button></div>
         <div class="caption" id="capSound"></div>
         <p class="stats send-only" id="txStats" aria-live="polite">Sent 0</p>
       </div>
       <div class="panel rx-only">
-        <h2 id="recTitle">3 · Original and recovered</h2>
+        <h2 id="recTitle" data-aud="4 Trails rebuilt">3 · Original and recovered</h2>
         <canvas id="recovered" width="360" height="360" role="img" aria-label="Original and recovered tracks, decoded from the sound."></canvas>
         <div class="toggles">
           <label class="tx-only"><input id="showOrig" type="checkbox" checked> Original (teal)</label>
@@ -378,7 +403,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 2.9 (3 December 2026), tone sets 2: plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz.
+  <p class="caption" id="buildNote">Version 2.10 (4 December 2026), tone sets 2: plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -1506,6 +1531,8 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   const RX_SHOWN = 60;   // receiver only: tracks kept on the recovered panel
   const LIVE = window.LIVE_DATA || null;   // candidate tracks imported from the video, if present
   const isRecorded = () => state.source === 'recorded';
+  // A receiver has no chamber: its button starts and stops listening (v2.10).
+  const startLabel = (on) => (on ? 'Stop ' : 'Start ') + (state.channel === 'recv' ? 'listening' : 'chamber');
   const isCamera = () => state.source === 'camera' || state.source === 'file';
   // Camera tracks: a 170 mm square centred on the lid (or the frame, if no lid is set), 5 mm length steps (0 to 80 mm),
   // since real chamber tracks run 1 to 6 cm.
@@ -1604,8 +1631,12 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
 
   function drawLid(ctx, W) {
     let cx, cy, r;
-    if (isRecorded()) { cx = LIVE.lid.x * W; cy = LIVE.lid.y * W; r = LIVE.lid.r * W; }
-    else if (isCamera()) { if (!CAM.lid) return; cx = W / 2; cy = W / 2; r = (50 / CAM_PROFILE.fovMm) * W; }
+    // A receiver has no source of its own: its lid follows the Scale chooser (v2.10). With Scale set to the camera it draws
+    // none, because it cannot know whether the sender has set a lid.
+    const recv = state.channel === 'recv', sc = $('rxScale').value;
+    const recorded = recv ? sc === 'recorded' && !!LIVE : isRecorded(), camera = recv ? sc === 'camera' : isCamera();
+    if (recorded) { cx = LIVE.lid.x * W; cy = LIVE.lid.y * W; r = LIVE.lid.r * W; }
+    else if (camera) { if (recv || !CAM.lid) return; cx = W / 2; cy = W / 2; r = (50 / CAM_PROFILE.fovMm) * W; }
     else if (state.mode === 'source') { cx = W / 2; cy = W / 2; r = (C.LID_RADIUS_MM / PROFILE.fovMm) * W; }
     else return;
     ctx.setLineDash([2, 3]); ctx.strokeStyle = cssVar('--rec'); ctx.lineWidth = 1.5;
@@ -2430,7 +2461,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     }
 
     state.running = true;
-    $('startBtn').textContent = 'Stop chamber';
+    $('startBtn').textContent = startLabel(true);
     $('startBtn').setAttribute('aria-pressed', 'true');
     updateHead();
     setStatus({
@@ -2506,7 +2537,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       await state.ctx.resume();
     }
     if (CLIP_URL) $('vid').pause();
-    $('startBtn').textContent = 'Start chamber';
+    $('startBtn').textContent = startLabel(false);
     $('startBtn').setAttribute('aria-pressed', 'false');
     state.rx.close();
     state.tx.close();   // the held note stops with the run
@@ -2718,6 +2749,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       : sc === 'recorded' && LIVE ? { fovMm: LIVE.fovMm, mmPerStep: LIVE.mmPerStep }
       : state.mode === 'source' ? C.SOURCE_PROFILE : C.SHOWER_PROFILE;
     document.body.dataset.role = state.channel;
+    $('startBtn').textContent = startLabel($('startBtn').getAttribute('aria-pressed') === 'true');
     $('noiseOpt').hidden = state.channel !== 'sim';
     $('droneOpt').hidden = !soundPlans().includes('musical');
     $('soundTitle').textContent = state.channel === 'recv' ? '2 · Sound (what is heard)' : '2 · Sound (what is played)';
@@ -2799,6 +2831,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     $('audienceBtn').setAttribute('aria-pressed', String(on));
     $('audienceBtn').textContent = on ? 'Operator view' : 'Audience view';
   }
+  $('audVer').textContent = 'v' + (($('buildNote').textContent.match(/Version ([\d.]+)/) || [])[1] || '?');
   $('audienceBtn').addEventListener('click', () => setAudience(document.body.dataset.view !== 'audience'));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.dataset.view === 'audience') setAudience(false); });
   $('source').addEventListener('change', async () => {
@@ -2834,7 +2867,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     applyUI(); resetRun();
     setStatus(`Channel set to ${$('channel').selectedOptions[0].text}.`
       + (state.channel === 'send' ? ' Put the receiving device where it can hear this one, start it listening, then press Start chamber here.' : '')
-      + (state.channel === 'recv' ? ' Set the tab and Scale to match the sender, press Start chamber and allow the microphone.' : ''));
+      + (state.channel === 'recv' ? ' Set the tab and Scale to match the sender, press Start listening and allow the microphone.' : ''));
   });
   $('rxScale').addEventListener('change', () => { applyUI(); drawRecovered(); });
   // The Sound chooser and the held note may be changed during a run: the next track is sent the new way.
