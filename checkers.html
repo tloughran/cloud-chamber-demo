@@ -51,12 +51,14 @@ meter { width:140px; height:1em; vertical-align:middle; }
 #startBox { position:fixed; inset:0; background:rgba(10,12,24,.92); display:grid; place-items:center; text-align:center; padding:20px; }
 #startBox button { font-size:1.5rem; padding:16px 26px; margin:8px; }
 #startBox[hidden] { display:none; }
+/* A short screen (the Dell's own panel is 768 high): smaller type so the right-hand column never runs off the bottom, even when the turn line wraps. */
+@media (max-height: 800px) and (min-width: 761px) { body { font-size: 16px; } aside { gap: 8px; } }
 @media (max-width: 760px) { main { grid-template-columns: 1fr; height:auto; } .boardwrap { --size: min(92vw - 2em, 70vh); } }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<span id="ver">Checkers <span id="buildNote">3.0</span></span>
+<span id="ver">Checkers <span id="buildNote">3.1</span></span>
 <main>
   <div class="boardwrap">
     <div class="rows" id="rowNums" aria-hidden="true"></div>
@@ -81,6 +83,7 @@ meter { width:140px; height:1em; vertical-align:middle; }
     </div>
     <div>Pieces left: red <b id="nRed">12</b>, black <b id="nBlack">12</b></div>
     <div><label>Microphone <meter id="level" min="0" max="1" low="0.15" optimum="0.6" value="0"></meter></label> <span id="micSay" class="soft"></span></div>
+    <div><label><input type="checkbox" id="auto"> Autoplay: this board picks its own moves</label></div>
     <div><button id="newBtn" type="button">New game</button> <span class="soft">Press it on both boards.</span></div>
     <p class="soft">A move is four numbers: the square you leave (across, up) and the square you land on (across, up). Each number is a note.
       You may jump or not, as you like; a piece that can jump again must. Reach the far row to be crowned.</p>
@@ -764,6 +767,14 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     return { ok: true, state: next, captured, crowned, again };
   }
 
+  // A move for the side whose turn it is, chosen by chance: a jump if there is one, otherwise any legal move; null if
+  // there is none. rnd: a function giving a number from 0 up to 1 (Math.random if left out). For the autoplay board:
+  // a partner to demonstrate with, not a strong player.
+  function pickMove(s, rnd) {
+    const all = legalMoves(s), jumps = all.filter((m) => m.jump), from = jumps.length ? jumps : all;
+    return from.length ? from[Math.floor((rnd || Math.random)() * from.length)] : null;
+  }
+
   function count(s, side) { return s.board.filter((p) => sideOf(p) === side).length; }
 
   // ---- One player's end of a game played over sound -----------------------------
@@ -829,7 +840,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     return pl;
   }
 
-  return { idx, sideOf, other, newGame, pieceMoves, legalMoves, play, count, createPlayer, AFTER_WIN };
+  return { idx, sideOf, other, newGame, pieceMoves, legalMoves, play, pickMove, count, createPlayer, AFTER_WIN };
 });
 
 </script>
@@ -841,9 +852,11 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   // Red: plain tones. Black: musical notes (no held note). The paired runs of 3 Dec 2026 are why the sets are kept apart.
   const PLAN = { red: 'plain', black: 'musical' };
   const QUIET_S = 2.5;      // an unanswered move is sent again after this much quiet
-  let side = new URLSearchParams(location.search).get('side');
+  const AUTO_S = 1.5;       // autoplay waits this long before it moves, so the move just heard can be seen first
+  const params = new URLSearchParams(location.search);
+  let side = params.get('side');
   if (side !== 'red' && side !== 'black') side = null;
-  let pl = null, ctx = null, rx = null, nextT = 0, sel = null, last = null, rejected = 0, micOn = false;
+  let pl = null, ctx = null, rx = null, nextT = 0, sel = null, last = null, rejected = 0, micOn = false, autoAt = null;
   const sent = [];          // every packet sounded, with its samples: { q, samples } (the browser test carries these across)
 
   // ---- board -------------------------------------------------------------------
@@ -880,7 +893,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     $('nRed').textContent = K.count(s, 'red'); $('nBlack').textContent = K.count(s, 'black');
     const them = K.other(side);
     $('turn').textContent = s.winner ? (s.winner === side ? 'You win!' : cap(s.winner) + ' wins.')
-      : myTurn ? (s.chain ? 'Jump again with the same piece.' : 'Your turn.')
+      : myTurn ? ($('auto').checked ? 'Autoplay is choosing a move\u2026' : s.chain ? 'Jump again with the same piece.' : 'Your turn.')
       : pl.pending.length ? 'Sending your move. Waiting for ' + them + '’s answer…' : 'Waiting for ' + them + '’s move…';
   }
   const cap = (w) => w[0].toUpperCase() + w.slice(1);
@@ -890,16 +903,21 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     [m.fc, m.fr, '→', m.tc, m.tr].forEach((v) => { const e = document.createElement(typeof v === 'number' ? 'b' : 'span'); e.textContent = typeof v === 'number' ? shown(v) : v; el.appendChild(e); });
   }
 
+  // One move of mine, by a click or by autoplay: played on this board and sent.
+  function doMove(m) {
+    const res = pl.move(m);
+    if (!res.ok) return res;
+    sel = null; last = m;
+    four($('sentFour'), m, true);
+    $('sentSay').textContent = (res.captured ? 'A jump: one piece taken. ' : '') + (res.crowned ? 'Crowned! ' : '') + 'Sent as four notes.';
+    return res;
+  }
+
   function clickSquare(c, r) {
     const s = pl.state;
     if (s.winner || s.turn !== side) return;
     if (sel && K.legalMoves(s).some((m) => m.fc === sel.c && m.fr === sel.r && m.tc === c && m.tr === r)) {
-      const m = { fc: sel.c, fr: sel.r, tc: c, tr: r }, res = pl.move(m);
-      if (res.ok) {
-        sel = null; last = m;
-        four($('sentFour'), m, true);
-        $('sentSay').textContent = (res.captured ? 'A jump: one piece taken. ' : '') + (res.crowned ? 'Crowned! ' : '') + 'Sent as four notes.';
-      }
+      doMove({ fc: sel.c, fr: sel.r, tc: c, tr: r });
     } else if (!s.chain) {
       sel = K.sideOf(s.board[K.idx(c, r)]) === side && K.legalMoves(s).some((m) => m.fc === c && m.fr === r) ? { c, r } : null;
     }
@@ -948,6 +966,11 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
         $('heardSay').className = 'bad'; $('heardSay').textContent = 'Heard, not understood: the notes did not pass their check. Waiting to hear it again.';
       }
     }
+    // Autoplay: when the turn comes to this board it waits AUTO_S, then moves by itself (each jump of a double jump likewise).
+    const mine = pl.state.turn === side && !pl.state.winner;
+    if (!mine || !$('auto').checked) autoAt = null;
+    else if (autoAt === null) autoAt = performance.now() + AUTO_S * 1000;
+    else if (performance.now() >= autoAt) { autoAt = null; const m = K.pickMove(pl.state); if (m) { doMove(m); draw(); } }
     if (pl.pending.length && ctx.currentTime > nextT + QUIET_S) { if (pl.resend()) $('sentSay').textContent = 'No answer yet: sent again.'; }
   }
 
@@ -978,6 +1001,8 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     $('startBtns').appendChild(b);
   }
   $('newBtn').addEventListener('click', newGame);
+  $('auto').checked = params.get('auto') === '1';   // ...checkers.html?side=black&auto=1 opens a board that plays by itself
+  $('auto').addEventListener('change', () => { if (pl) draw(); });
 
   // For the browser tests: the game, the sounds made, and a way to play sound into this board without a microphone.
   window.__ck = {
