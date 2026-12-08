@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkers by sound</title>
+<style>
+/* House theme of the demo library (dark, one accent), as on learn/sound_codes_position.html. One screen, no scrolling:
+   the board on the left, large; on the right whose turn it is and the four numbers of the last move sent and heard. */
+:root { --bg:#1a1a2e; --panel:#16213e; --ink:#eef2f7; --soft:#aeb9cc; --acc:#4dd0e1; --acc2:#ffb74d; --ok:#81c784; --no:#ef9a9a; --line:#2c3a5e;
+  --dark:#3d5a80; --light:#dfe7f5; --red:#e5484d; --black:#14161c; }
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin:0; background:var(--bg); color:var(--ink); font:18px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { height:100%; display:grid; grid-template-columns: auto minmax(280px, 1fr); gap:24px; padding:16px 20px; align-items:center; justify-content:center; }
+h1 { color:var(--acc); font-size:1.6rem; line-height:1.2; margin:0 0 4px; }
+h2 { color:var(--soft); font-size:1rem; font-weight:600; margin:0 0 6px; text-transform:uppercase; letter-spacing:.04em; }
+button { font: inherit; color:var(--ink); background:#22305a; border:2px solid var(--acc); border-radius:10px; padding:8px 14px; cursor:pointer; }
+button:hover { background:#2b3c70; } button:focus-visible { outline:3px solid var(--acc2); outline-offset:2px; }
+.soft { color:var(--soft); font-size:.9rem; }
+
+/* Board: the numbers along the edges are the ones that are sent. Black's board is turned round; its numbers are not. */
+.boardwrap { --size: min(calc(100vh - 80px), calc(100vw - 380px), 900px); display:grid; grid-template-columns: 1.6em var(--size); grid-template-rows: var(--size) 1.6em; gap:4px; font-weight:700; color:var(--soft); }
+.rows, .cols { display:grid; text-align:center; align-items:center; font-variant-numeric: tabular-nums; }
+.rows { grid-template-rows: repeat(8, 1fr); } .cols { grid-template-columns: repeat(8, 1fr); grid-column: 2; }
+#board { display:grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); border:3px solid var(--line); border-radius:6px; overflow:hidden; }
+.sq { border:0; border-radius:0; padding:0; background:var(--light); position:relative; cursor:default; }
+.sq:hover { background:var(--light); }
+.sq.dk, .sq.dk:hover { background:var(--dark); }
+.sq.mine { cursor:pointer; }
+.sq.last { box-shadow: inset 0 0 0 4px var(--acc2); }
+.sq.sel { box-shadow: inset 0 0 0 5px var(--acc); }
+.sq.to { cursor:pointer; }
+.sq.to::after { content:""; position:absolute; inset:36%; border-radius:50%; background:var(--acc); opacity:.85; }
+.pc { position:absolute; inset:11%; border-radius:50%; display:grid; place-items:center; font-size: calc(var(--size) / 20); line-height:1; }
+.pc.red { background:var(--red); border:3px solid #ffd0d0; color:#fff; }
+.pc.black { background:var(--black); border:3px solid #cfd6e6; color:#fff; }
+
+aside { display:flex; flex-direction:column; gap:12px; max-width:420px; align-self:center; }
+#who { font-size:1.2rem; font-weight:700; }
+#who i { display:inline-block; width:.9em; height:.9em; border-radius:50%; vertical-align:-.08em; margin-right:.35em; border:2px solid #cfd6e6; }
+#turn { font-size:1.7rem; font-weight:700; min-height:2.5em; margin:0; }
+.msg { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+.four { display:flex; align-items:center; gap:8px; font-size:2rem; font-weight:700; font-variant-numeric: tabular-nums; min-height:1.6em; }
+.four b { display:inline-grid; place-items:center; width:1.5em; height:1.5em; border-radius:8px; background:#22305a; border:2px solid var(--line); }
+.four.live b { border-color:var(--acc); background:#2b3c70; }
+.msg p { margin:6px 0 0; min-height:1.4em; }
+.bad { color:var(--no); } .good { color:var(--ok); }
+meter { width:140px; height:1em; vertical-align:middle; }
+#ver { position:fixed; top:6px; right:10px; font-size:.85rem; color:var(--soft); }
+#startBox { position:fixed; inset:0; background:rgba(10,12,24,.92); display:grid; place-items:center; text-align:center; padding:20px; }
+#startBox button { font-size:1.5rem; padding:16px 26px; margin:8px; }
+#startBox[hidden] { display:none; }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; height:auto; } .boardwrap { --size: min(92vw - 2em, 70vh); } }
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<span id="ver">Checkers <span id="buildNote">3.0</span></span>
+<main>
+  <div class="boardwrap">
+    <div class="rows" id="rowNums" aria-hidden="true"></div>
+    <div id="board" role="group" aria-label="Checkers board"></div>
+    <div class="cols" id="colNums" aria-hidden="true"></div>
+  </div>
+  <aside>
+    <div>
+      <h1>Checkers by sound</h1>
+      <div id="who"></div>
+    </div>
+    <p id="turn" role="status" aria-live="polite"></p>
+    <div class="msg">
+      <h2>Your last move, as sent</h2>
+      <div class="four" id="sentFour"></div>
+      <p id="sentSay" class="soft"></p>
+    </div>
+    <div class="msg">
+      <h2>Heard from the other board</h2>
+      <div class="four" id="heardFour"></div>
+      <p id="heardSay" class="soft" role="status" aria-live="polite"></p>
+    </div>
+    <div>Pieces left: red <b id="nRed">12</b>, black <b id="nBlack">12</b></div>
+    <div><label>Microphone <meter id="level" min="0" max="1" low="0.15" optimum="0.6" value="0"></meter></label> <span id="micSay" class="soft"></span></div>
+    <div><button id="newBtn" type="button">New game</button> <span class="soft">Press it on both boards.</span></div>
+    <p class="soft">A move is four numbers: the square you leave (across, up) and the square you land on (across, up). Each number is a note.
+      You may jump or not, as you like; a piece that can jump again must. Reach the far row to be crowned.</p>
+  </aside>
+</main>
+<div id="startBox">
+  <div>
+    <h1>Checkers by sound</h1>
+    <p id="startSay">Two boards, two computers. Each move travels as four notes.</p>
+    <div id="startBtns"></div>
+    <p class="soft">The page will ask to use the microphone, so it can hear the other board.</p>
+  </div>
+</div>
+
+<script>
+/*
+ * codec.js — event table <-> audio <-> event table.
+ * Pure functions, no DOM. Loads as a global (ChamberCodec) in the browser,
+ * and as a CommonJS module in Node for testing.
+ *
+ * Chain:  track list  --encode-->  audio samples  --channel-->  audio  --decode-->  track list
+ *
+ * Each track is quantized to a 16x16 start grid, one of 16 directions, and
+ * one of 16 length classes (20 mm steps up to 300 mm). A packet is eight tone
+ * slots: SYNC, X, Y, ANGLE, LENGTH, SEQUENCE, CHECK 1, CHECK 2. Every slot lasts
+ * 80 ms, so a packet with its gap is 0.68 s.
+ *
+ * Which pitch stands for which value is a "tone plan" (PLANS). There are two, in
+ * separate pitch ranges, so both can sound at once and each be decoded alone:
+ *   plain    2000..2540 Hz in 36 Hz steps, SYNC 2900 Hz
+ *   musical  a five-note scale (just intonation, A = 432 Hz) from 216 Hz to 1728 Hz,
+ *            SYNC the next note up (1944 Hz), over a quiet held note at 216 Hz
+ * Every function that makes or reads sound takes a plan as its last argument
+ * (default: plain). A decoder hears one plan and ignores the other.
+ *
+ * SEQUENCE counts packets 0..15 and wraps, so a receiver can tell that packets
+ * were lost ("at least N missed": a loss of 16 in a row looks like none).
+ * The two check tones are a Reed-Solomon check over the five values: a packet
+ * with one or two wrong tones is always rejected, and one with more wrong
+ * tones passes about 1 time in 256. Rejected packets are dropped, never mended.
+ */
+(function (root, factory) {
+  const api = factory();
+  // Always set the global: some viewers (app preview panes, Electron windows) define `module` in the page too,
+  // and a page that only exported to `module` would find no ChamberCodec.
+  root.ChamberCodec = api;
+  if (typeof module === 'object' && module.exports) module.exports = api;
+})(typeof self !== 'undefined' ? self : globalThis, function () {
+  'use strict';
+
+  const GRID = 16;
+  const SYNC = 16;                 // symbol index for the sync tone
+  const SLOT_S = 0.08;             // seconds per tone slot
+  const RAMP_S = 0.008;            // raised-cosine edge, to avoid clicks
+  const GAP_S = 0.04;              // silence between packets
+  const PACKET_SLOTS = 8;          // SYNC, X, Y, A, L, S (sequence), C1, C2 (checks)
+  // Two measurement profiles. The packet format is identical; only the scale changes.
+  const SHOWER_PROFILE = { fovMm: 305, mmPerStep: 20 };   // full chamber square, cosmic showers
+  const SOURCE_PROFILE = { fovMm: 200, mmPerStep: 2.5 };  // 20 cm view, 10 cm source lid
+  const LID_RADIUS_MM = 50;                               // 10 cm lid, modelled as alpha source
+  const SOURCE_RANGE_MM = 35;                             // fixed alpha range used by the model
+
+  // ---- Tone plans -------------------------------------------------------------
+  // freq[0..15] are the 16 values, freq[16] is SYNC. slotS, gapS: seconds per tone and between packets.
+  // drone: a held note (Hz) that may sound under the packets, or 0.
+  // Plain: evenly spaced, which is what a detector likes best. It sits above the musical range.
+  const PLAIN = { name: 'plain', freq: Array.from({ length: 17 }, (_, k) => (k < 16 ? 2000 + 36 * k : 2900)), slotS: SLOT_S, gapS: GAP_S, drone: 0 };
+  // Musical: the major pentatonic scale in just intonation (ratios 1, 9/8, 5/4, 3/2, 5/3 in each octave), with
+  // A = 432 Hz as its anchor: three octaves up from the A at 216 Hz, 16 notes, and the 17th note is SYNC.
+  // Notes are evenly spaced as ratios, not in Hz, so the low ones are close together: 216 and 243 Hz are
+  // 27 Hz apart against the plain plan's 36. The held note is the bottom A, the same pitch as value 0.
+  const PENTATONIC = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3];
+  const MUSICAL = { name: 'musical', freq: Array.from({ length: 17 }, (_, k) => 216 * Math.pow(2, Math.floor(k / 5)) * PENTATONIC[k % 5]), slotS: SLOT_S, gapS: GAP_S, drone: 216 };
+  const PLANS = { plain: PLAIN, musical: MUSICAL };
+  const SYMBOL_FREQ = PLAIN.freq;
+  const TONE_AMP = 0.5;            // peak of one tone
+  const DRONE_AMP = 0.05;          // peak of the held note: 20 dB under a tone
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // track: { x, y } in [0,1) of the square; angle in radians; lengthMm
+  function quantize(track, profile) {
+    const p = profile || SHOWER_PROFILE;
+    const TAU = 2 * Math.PI;
+    const X = Math.min(GRID - 1, Math.max(0, Math.floor(track.x * GRID)));
+    const Y = Math.min(GRID - 1, Math.max(0, Math.floor(track.y * GRID)));
+    const th = ((track.angle % TAU) + TAU) % TAU;
+    const A = Math.floor(th / (TAU / GRID)) % GRID;
+    const L = Math.min(GRID - 1, Math.floor(track.lengthMm / p.mmPerStep));
+    return { X, Y, A, L };
+  }
+
+  // ---- The two check tones --------------------------------------------------
+  // Arithmetic on 4-bit values as the field GF(16) (polynomial x^4 + x + 1): add is XOR.
+  const GF_EXP = [], GF_LOG = new Array(GRID).fill(0);
+  for (let i = 0, v = 1; i < 15; i++) { GF_EXP[i] = v; GF_LOG[v] = i; v <<= 1; if (v & 16) v ^= 19; }
+  const gfMul = (a, b) => (a && b ? GF_EXP[(GF_LOG[a] + GF_LOG[b]) % 15] : 0);
+  const gfDiv = (a, b) => (a ? GF_EXP[(GF_LOG[a] - GF_LOG[b] + 15) % 15] : 0);
+  // The checks are sent XORed with this fixed pattern, so that a steady tone (the same value in
+  // every slot, as a hum or a whistle would give) can never pass as a packet. test.js checks it.
+  const CHECK_MASK = [5, 10];
+
+  // The two sums the checks are chosen to make zero, over seven values v[0..6]:
+  // the plain sum, and the sum weighted by position (2^i in GF(16)).
+  function syndromes(v) {
+    let s0 = 0, s1 = 0;
+    for (let i = 0; i < v.length; i++) { s0 ^= v[i]; s1 ^= gfMul(GF_EXP[i], v[i]); }
+    return [s0, s1];
+  }
+
+  // q: { X, Y, A, L, S }. Returns the two check values as sent.
+  function checkSymbols(q) {
+    const [p, r] = syndromes([q.X, q.Y, q.A, q.L, q.S || 0]);
+    const c2 = gfDiv(r ^ gfMul(GF_EXP[5], p), GF_EXP[5] ^ GF_EXP[6]);
+    return [p ^ c2 ^ CHECK_MASK[0], c2 ^ CHECK_MASK[1]];
+  }
+
+  // vals: the seven tones after SYNC, as heard. True only if every one is a data tone and both checks agree.
+  function packetValid(vals) {
+    if (vals.length !== PACKET_SLOTS - 1) return false;
+    for (const v of vals) if (!(v >= 0 && v < GRID)) return false;
+    const [s0, s1] = syndromes([vals[0], vals[1], vals[2], vals[3], vals[4], vals[5] ^ CHECK_MASK[0], vals[6] ^ CHECK_MASK[1]]);
+    return s0 === 0 && s1 === 0;
+  }
+
+  // How many packets were lost, at least, between sequence numbers `prev` and `cur` (consecutive = 0).
+  function seqGap(prev, cur) { return (((cur - prev - 1) % GRID) + GRID) % GRID; }
+
+  function packetSymbols(q) { return [SYNC, q.X, q.Y, q.A, q.L, q.S || 0].concat(checkSymbols(q)); }
+
+  function slotSamples(sym, sr, plan) {
+    const n = Math.round(plan.slotS * sr);
+    const r = Math.round(RAMP_S * sr);
+    const f = plan.freq[sym];
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let env = 1;
+      if (i < r) env = 0.5 * (1 - Math.cos(Math.PI * i / r));
+      else if (i > n - 1 - r) env = 0.5 * (1 - Math.cos(Math.PI * (n - 1 - i) / r));
+      out[i] = TONE_AMP * env * Math.sin(2 * Math.PI * f * i / sr);
+    }
+    return out;
+  }
+
+  function encodePacket(q, sr, plan) {
+    plan = plan || PLAIN;
+    const slot = Math.round(plan.slotS * sr);
+    const gap = Math.round(plan.gapS * sr);
+    const syms = packetSymbols(q);
+    const out = new Float32Array(syms.length * slot + gap);
+    syms.forEach((s, i) => out.set(slotSamples(s, sr, plan), i * slot));
+    return out;
+  }
+
+  // Several sounds on top of one another (two plans at once), each times `gain`. The result is as long as the longest.
+  function mix(list, gain) {
+    const out = new Float32Array(list.reduce((m, a) => Math.max(m, a.length), 0));
+    for (const a of list) for (let i = 0; i < a.length; i++) out[i] += gain * a[i];
+    return out;
+  }
+
+  // The plan's held note added to `samples` (a copy is returned). `offset` = how many samples of the note have
+  // gone before, so that pieces made one after another join without a jump. `level` scales it (default 1).
+  function addDrone(samples, sr, offset, plan, level) {
+    const out = new Float32Array(samples);
+    if (!plan || !plan.drone) return out;
+    const w = 2 * Math.PI * plan.drone / sr, a = DRONE_AMP * (level == null ? 1 : level);
+    for (let i = 0; i < out.length; i++) out[i] += a * Math.sin(w * ((offset || 0) + i));
+    return out;
+  }
+
+  // tracks: array of {x, y, angle, lengthMm}. Returns samples and the quantized list. Packets are
+  // numbered from firstSeq (default 0), wrapping at 16; a sender that encodes one track at a time
+  // passes its running count.
+  function encodeTracks(tracks, sr, profile, firstSeq, plan) {
+    const quantized = tracks.map((t, i) => Object.assign(quantize(t, profile), { S: ((firstSeq || 0) + i) % GRID }));
+    const parts = quantized.map((q) => encodePacket(q, sr, plan));
+    const total = parts.reduce((s, p) => s + p.length, 0);
+    const samples = new Float32Array(total);
+    let off = 0;
+    for (const p of parts) { samples.set(p, off); off += p.length; }
+    return { samples, quantized };
+  }
+
+  function rms(a) {
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += a[i] * a[i];
+    return Math.sqrt(s / Math.max(1, a.length));
+  }
+
+  // Simulated room: speaker/mic response (3 kHz lowpass), two room echoes, and
+  // crowd-like noise (1.5 kHz lowpass). opts.noise = noise rms as a fraction of
+  // signal rms. noise = 0 gives an echo-only channel.
+  function channel(x, sr, opts) {
+    const noise = (opts && opts.noise) || 0;
+    const rnd = mulberry32((opts && opts.seed) || 1);
+    const tail = Math.round(0.1 * sr);
+    const lp = (v, cutoff) => {
+      const a = Math.exp(-2 * Math.PI * cutoff / sr);
+      const out = new Float32Array(v.length);
+      let y = 0;
+      for (let i = 0; i < v.length; i++) { y = (1 - a) * v[i] + a * y; out[i] = y; }
+      return out;
+    };
+    const f = lp(x, 3000);
+    const e1 = Math.round(0.03 * sr), e2 = Math.round(0.07 * sr);
+    const y = new Float32Array(x.length + tail);
+    for (let i = 0; i < y.length; i++) {
+      let v = 0.5 * (i < f.length ? f[i] : 0);
+      if (i - e1 >= 0 && i - e1 < f.length) v += 0.25 * f[i - e1];
+      if (i - e2 >= 0 && i - e2 < f.length) v += 0.12 * f[i - e2];
+      y[i] = v;
+    }
+    if (noise > 0) {
+      const white = new Float32Array(y.length);
+      for (let i = 0; i < white.length; i++) white[i] = rnd() - 0.5;
+      const colored = lp(white, 1500);
+      const scale = (noise * rms(y)) / Math.max(1e-12, rms(colored));
+      for (let i = 0; i < y.length; i++) y[i] += scale * colored[i];
+    }
+    return y;
+  }
+
+  // Tone detector for one window of W samples (one slot long): Hann window, then a Goertzel filter
+  // per tone. symbolAt(x, n0) gives the winning symbol for x[n0 .. n0+W), or -1 when the window is
+  // silent or no tone of the plan clearly dominates.
+  // Two tests. Among the plan's 17 tones, the winner must hold over 0.4 of their summed power. And the winner
+  // must hold at least MIN_SHARE of everything in the window: without that, a decoder for one plan takes the
+  // other plan's sound for its own nearest tone (a plain 2000 Hz tone would read as the musical SYNC at 1944 Hz,
+  // which gets a trace of it and more than its 16 fellows). A tone of the other plan leaves under 0.001 here;
+  // a tone of this plan, with the other plan sounding as loud and room noise at 1.5 times the signal, about 0.15.
+  const MIN_SHARE = 0.06;
+  function makeDetector(sr, hopS, plan) {
+    plan = plan || PLAIN;
+    const W = Math.round(plan.slotS * sr);
+    const hop = Math.round((hopS || 0.01) * sr);
+    const hann = new Float64Array(W);
+    for (let i = 0; i < W; i++) hann[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (W - 1));
+    const coef = plan.freq.map((f) => 2 * Math.cos(2 * Math.PI * f / sr));
+    const buf = new Float64Array(W);
+    // A pure tone on one of the plan's pitches gives (its filter's power) = full * (the window's energy).
+    let sw = 0, sw2 = 0;
+    for (let i = 0; i < W; i++) { sw += hann[i]; sw2 += hann[i] * hann[i]; }
+    const full = (sw * sw) / (2 * sw2);
+    function symbolAt(x, n0) {
+      let energy = 0;
+      for (let i = 0; i < W; i++) { buf[i] = x[n0 + i] * hann[i]; energy += buf[i] * buf[i]; }
+      if (energy < 1e-6) return -1;
+      let best = -1, bestP = 0, sum = 0;
+      for (let k = 0; k < 17; k++) {
+        const c = coef[k];
+        let s1 = 0, s2 = 0;
+        for (let i = 0; i < W; i++) { const s0 = buf[i] + c * s1 - s2; s2 = s1; s1 = s0; }
+        const p = s1 * s1 + s2 * s2 - c * s1 * s2;
+        sum += p;
+        if (p > bestP) { bestP = p; best = k; }
+      }
+      return sum > 0 && bestP / sum > 0.4 && bestP > MIN_SHARE * full * energy ? best : -1;
+    }
+    return { W, hop, symbolAt };
+  }
+
+  // Sliding detector over 10 ms hops. Returns the winning symbol per hop, or -1.
+  function symbolTrack(x, sr, hopS, plan) {
+    const det = makeDetector(sr, hopS, plan);
+    const nHops = Math.max(0, Math.floor((x.length - det.W) / det.hop) + 1);
+    const sym = new Int8Array(nHops);
+    for (let h = 0; h < nHops; h++) sym[h] = det.symbolAt(x, h * det.hop);
+    return { sym, hop: det.hop, W: det.W };
+  }
+
+  // Decoder that takes audio in pieces of any size, as a microphone delivers it.
+  //   const d = createDecoder(sampleRate, plan);   (plan: PLANS.plain if left out)
+  //   d.push(samples)  -> packets completed by these samples (often none)
+  //   d.flush()        -> packets still pending when the audio ends; the decoder is then finished
+  //   d.stats          -> running counts { syncRuns, valid, rejected, missed }
+  // A packet comes out as soon as its last tone has been heard. The result does not depend on how
+  // the audio is cut into pieces: pieces and the whole recording give the same packets (test.js).
+  // Packet: { X, Y, A, L, S, missed, at }. `at` = packet start in samples since the first sample
+  // pushed. S = sequence number. `missed` = packets lost, at least, between the previous good packet
+  // and this one, from the jump in S (0 for the first packet heard); stats.missed is their total.
+  // A rejected packet is one of the missed ones once the next good packet arrives.
+  function createDecoder(sr, plan) {
+    plan = plan || PLAIN;
+    const det = makeDetector(sr, undefined, plan);
+    const W = det.W, hop = det.hop;
+    // One slot of silence before the audio (and after it, in flush), so a packet at either edge
+    // still has complete detection windows around its sync tone.
+    const pad = Math.round(plan.slotS * sr);
+    const minRun = Math.max(3, Math.ceil((W / 2) / hop));
+    const span = PACKET_SLOTS * W;
+    const stats = { syncRuns: 0, valid: 0, rejected: 0, missed: 0 };
+    // Packets that failed the check, kept only to be studied afterwards (the run's CSV lists them): the seven tones as
+    // heard and where the packet began. They are never decoded, drawn or counted as tracks.
+    const rejects = [], REJECTS_KEPT = 5000;
+    let lastSeq = -1;                   // sequence number of the last good packet
+    let buf = new Float32Array(4 * W);  // audio not yet fully used; buf[0] is where the next window starts
+    let len = pad;                      // starts with the leading silence
+    let syms = [], symBase = 0;         // syms[i] is the symbol of hop number symBase + i
+    let h = 0;                          // scan position, as a hop number
+    let finished = false;
+
+    function append(chunk) {
+      if (len + chunk.length > buf.length) {
+        const bigger = new Float32Array(Math.max(2 * buf.length, len + chunk.length));
+        bigger.set(buf.subarray(0, len));
+        buf = bigger;
+      }
+      buf.set(chunk, len);
+      len += chunk.length;
+    }
+
+    function detect() {
+      let n0 = 0;
+      while (n0 + W <= len) { syms.push(det.symbolAt(buf, n0)); n0 += hop; }
+      if (n0 > 0) { buf.copyWithin(0, n0, len); len -= n0; }
+    }
+
+    // Walk the symbols for sync runs followed by seven data tones. Unless `final`, stop (and come
+    // back to the same place on the next call) where the answer depends on audio not yet heard.
+    function scan(final) {
+      const out = [];
+      const end = symBase + syms.length;
+      const at = (i) => (i < end ? syms[i - symBase] : -1);
+      while (h < end) {
+        if (at(h) !== SYNC) { h++; continue; }
+        let e = h;
+        while (e < end && at(e) === SYNC) e++;
+        if (e === end && !final) break;                 // the sync tone may still be sounding
+        const run = e - h;
+        if (run < minRun) { h = e; continue; }
+        // Sync windows are centred on the true slot start, so the run centre gives it.
+        const s = Math.round((h + (run - 1) / 2) * hop);
+        if (Math.round((s + (PACKET_SLOTS - 1) * W) / hop) >= end && !final) break;   // data tones not all heard
+        stats.syncRuns++;
+        const vals = [];
+        for (let i = 1; i < PACKET_SLOTS; i++) vals.push(at(Math.round((s + i * W) / hop)));
+        if (packetValid(vals)) {
+          const [X, Y, A, L, S] = vals;
+          const missed = lastSeq < 0 ? 0 : seqGap(lastSeq, S);
+          lastSeq = S;
+          out.push({ X, Y, A, L, S, missed, at: s - pad });
+          stats.valid++;
+          stats.missed += missed;
+        } else {
+          stats.rejected++;
+          if (rejects.length < REJECTS_KEPT) rejects.push({ vals, at: s - pad });
+        }
+        h = Math.max(e, Math.round((s + span) / hop));
+      }
+      const drop = Math.min(h, end) - symBase;          // symbols behind the scan are no longer needed
+      if (drop > 0) { syms = syms.slice(drop); symBase += drop; }
+      return out;
+    }
+
+    function push(samples) {
+      if (finished) throw new Error('createDecoder: push() after flush()');
+      append(samples);
+      detect();
+      return scan(false);
+    }
+
+    function flush() {
+      if (finished) return [];
+      finished = true;
+      append(new Float32Array(pad));
+      detect();
+      return scan(true);
+    }
+
+    return { push, flush, stats, rejects };
+  }
+
+  // Decode a whole recording at once: the stateful decoder, fed in one piece.
+  function decodeStream(input, sr, plan) {
+    const d = createDecoder(sr, plan);
+    const packets = d.push(input).concat(d.flush());
+    return { packets, stats: Object.assign({}, d.stats) };
+  }
+
+  // Alpha track from the lid: start uniform over the lid, azimuth isotropic,
+  // projected length = range * sin(theta), cos(theta) uniform on [0,1].
+  function sourceTrack(rand) {
+    const r = LID_RADIUS_MM * Math.sqrt(rand());
+    const phi = rand() * 2 * Math.PI;
+    const cosT = rand();
+    const fov = SOURCE_PROFILE.fovMm;
+    return {
+      x: 0.5 + (r * Math.cos(phi)) / fov,
+      y: 0.5 + (r * Math.sin(phi)) / fov,
+      angle: rand() * 2 * Math.PI,
+      lengthMm: SOURCE_RANGE_MM * Math.sqrt(1 - cosT * cosT),
+    };
+  }
+
+  // Grid point and direction to a drawable segment, in unit-square coordinates.
+  function packetToSegment(p, profile) {
+    const pr = profile || SHOWER_PROFILE;
+    const cx = (p.X + 0.5) / GRID, cy = (p.Y + 0.5) / GRID;
+    const ang = (p.A + 0.5) * (2 * Math.PI / GRID);
+    const len = ((p.L + 0.5) * pr.mmPerStep) / pr.fovMm;
+    return { x0: cx, y0: cy, x1: cx + len * Math.cos(ang), y1: cy + len * Math.sin(ang) };
+  }
+
+  return {
+    GRID, SYNC, SLOT_S, GAP_S, PACKET_SLOTS, SHOWER_PROFILE, SOURCE_PROFILE, LID_RADIUS_MM, SYMBOL_FREQ, sourceTrack,
+    PLANS, TONE_AMP, DRONE_AMP, mix, addDrone,
+    mulberry32, quantize, checkSymbols, packetValid, seqGap, packetSymbols, encodePacket, encodeTracks,
+    channel, symbolTrack, createDecoder, decodeStream, packetToSegment,
+  };
+});
+
+</script>
+<script>
+/*
+ * receiver.js — sound in, packets out: the receiving end of the round trip.
+ * It knows the codec and nothing about the sender or the page, so on a second device it is the
+ * whole of the receiving side. No DOM. Loads as a global (ChamberReceiver) in the browser, and as
+ * a CommonJS module in Node for testing (feed() only; listen() needs a browser).
+ *
+ *   const rx = ChamberReceiver.create(sampleRate, { onPackets, plans });
+ *   rx.feed(samples)       audio in pieces of any size; returns the packets those samples complete
+ *   rx.packets             every good packet so far: { X, Y, A, L, S, missed, at, ch }
+ *                          (at = packet start, in samples since the first sample heard; ch = the tone
+ *                          plan it came in, 'plain' or 'musical')
+ *   rx.stats               running counts { syncRuns, valid, rejected, missed }, all plans together
+ *   rx.by                  the same per plan: rx.by.plain.packets, rx.by.plain.stats, and so for musical;
+ *                          rx.by.plain.rejects lists the packets that failed the check: { vals, at, level }
+ *   rx.mic                 while listening: the microphone's name and the settings the browser granted
+ *
+ * The receiver always listens for every tone plan (codec.js, PLANS) unless `plans` names fewer: one decoder
+ * per plan on the same samples. It does not need to know which the sender uses; a plan nobody sends in stays at 0.
+ * A track sent in two plans arrives as two packets with the same values and sequence number.
+ *   rx.heard               samples heard so far
+ *   rx.level               while listening: loudness (RMS, 0 to 1) of the latest piece from the microphone
+ *   await rx.listen(ctx)   hear the microphone, through the audio context ctx, until rx.close()
+ *   rx.t0                  while listening: the time on ctx's clock of the first sample heard
+ *   rx.capture             how the microphone is read: 'worklet', or 'script' (the older fallback)
+ *
+ * onPackets(list) is called with each batch of new packets, as soon as their last tone is heard.
+ * Rejected packets are counted, never returned: dropped, never guessed.
+ */
+(function (root, factory) {
+  const api = factory(root.ChamberCodec || require('./codec.js'));
+  root.ChamberReceiver = api;   // always set the global too (see the note in codec.js)
+  if (typeof module === 'object' && module.exports) module.exports = api;
+})(typeof self !== 'undefined' ? self : globalThis, function (C) {
+  'use strict';
+
+  // Runs on the audio thread: collects the microphone into pieces of 2048 samples (about 43 ms) and
+  // posts each with the frame number of its first sample, so the receiver knows when it was heard.
+  const TAP_SOURCE = `
+registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buf = new Float32Array(2048); this.n = 0; this.frame = 0; this.on = true;
+    this.port.onmessage = () => { this.on = false; };
+  }
+  process(inputs) {
+    if (!this.on) return false;
+    const ch = inputs[0] && inputs[0][0];
+    const len = ch ? ch.length : 128;
+    if (this.n + len > this.buf.length) this.send();
+    if (this.n === 0) this.frame = currentFrame;
+    if (ch) this.buf.set(ch, this.n);   // nothing connected yet counts as silence (the buffer is new, so already zero)
+    this.n += len;
+    if (this.n === this.buf.length) this.send();
+    return true;
+  }
+  send() {
+    const out = this.buf.subarray(0, this.n);
+    this.port.postMessage({ samples: out, frame: this.frame }, [this.buf.buffer]);
+    this.buf = new Float32Array(2048); this.n = 0;
+  }
+});`;
+  // registerProcessor may run once per audio context, so remember which contexts have the module.
+  const tapLoaded = typeof WeakMap === 'function' ? new WeakMap() : null;
+  // The module goes in as a data: address. In a page opened as a file (double-clicked), Chrome refuses a worklet
+  // from a blob: address ("cross-origin script failed to load") but accepts a data: one (checked 25 Nov 2026,
+  // e2e13.js). Where data: is refused instead, blob: is tried.
+  function loadTap(ctx) {
+    if (!tapLoaded.has(ctx)) {
+      const asData = 'data:application/javascript;base64,' + btoa(TAP_SOURCE);
+      tapLoaded.set(ctx, ctx.audioWorklet.addModule(asData).catch(() =>
+        ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP_SOURCE], { type: 'application/javascript' })))));
+    }
+    return tapLoaded.get(ctx);
+  }
+
+  function create(sampleRate, opts) {
+    const onPackets = (opts && opts.onPackets) || null;
+    const names = (opts && opts.plans) || Object.keys(C.PLANS);
+    const decs = names.map((name) => ({ name, dec: C.createDecoder(sampleRate, C.PLANS[name]) }));
+    const stats = { syncRuns: 0, valid: 0, rejected: 0, missed: 0 };
+    const by = {};
+    for (const d of decs) { by[d.name] = { packets: [], levels: [], stats: d.dec.stats, rejects: d.dec.rejects }; d.nRej = 0; }
+    const rx = { packets: [], stats, by, heard: 0, level: 0, t0: null, capture: null, mic: null, feed, listen, close };
+    let stream = null, nodes = [], closed = false;
+
+    function feed(samples) {
+      let got = [];
+      for (const d of decs) {
+        const g = d.dec.push(samples);
+        for (const p of g) { p.ch = d.name; by[d.name].packets.push(p); by[d.name].levels.push(rx.level); }   // levels: loudness as each good packet arrived
+        for (; d.nRej < d.dec.rejects.length; d.nRej++) d.dec.rejects[d.nRej].level = rx.level;   // loudness when it was decided
+        got = got.concat(g);
+      }
+      if (decs.length > 1) got.sort((a, b) => a.at - b.at);
+      for (const k in stats) stats[k] = decs.reduce((s, d) => s + d.dec.stats[k], 0);
+      rx.heard += samples.length;
+      for (const p of got) rx.packets.push(p);
+      if (got.length && onPackets) onPackets(got);
+      return got;
+    }
+
+    // `time`: when the first of these samples was heard, on the audio context's clock.
+    function hear(samples, time) {
+      if (closed) return;
+      if (rx.t0 === null) rx.t0 = time;
+      let sq = 0; for (let i = 0; i < samples.length; i++) sq += samples[i] * samples[i];
+      rx.level = samples.length ? Math.sqrt(sq / samples.length) : 0;
+      feed(samples);
+    }
+
+    // The audio context's clock stops while the context is suspended and so does this, so a pause
+    // leaves no gap: sample n was heard at t0 + n / sampleRate on that clock, before and after.
+    async function listen(ctx) {
+      // Browser processing off, so the tones arrive unchanged.
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      // What the browser actually granted (it may not honour the request above); the run's CSV records it.
+      try { const tr = stream.getAudioTracks()[0]; rx.mic = Object.assign({ label: tr.label }, tr.getSettings()); } catch (e) { rx.mic = null; }
+      const src = ctx.createMediaStreamSource(stream);
+      const mute = ctx.createGain();   // the tap must lead to the output to be run, but the microphone must not be played back
+      mute.gain.value = 0;
+      let tap;
+      try {
+        await loadTap(ctx);
+        tap = new AudioWorkletNode(ctx, 'chamber-tap', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+        tap.port.onmessage = (e) => hear(e.data.samples, e.data.frame / ctx.sampleRate);
+        rx.capture = 'worklet';
+      } catch (err) {
+        // No worklet here (an old browser, or a viewer that blocks it). This runs on the page's own thread, so a busy
+        // page can lose a piece of sound; times are then approximate.
+        tap = ctx.createScriptProcessor(2048, 1, 1);
+        tap.onaudioprocess = (e) => {
+          const ch = e.inputBuffer.getChannelData(0);
+          hear(new Float32Array(ch), ctx.currentTime - ch.length / ctx.sampleRate);
+        };
+        rx.capture = 'script';
+      }
+      src.connect(tap); tap.connect(mute); mute.connect(ctx.destination);
+      nodes = [src, tap, mute];
+    }
+
+    function close() {
+      closed = true;
+      for (const n of nodes) { try { n.disconnect(); } catch (e) { /* already disconnected */ } }
+      const tap = nodes[1];
+      if (tap && tap.port) tap.port.postMessage('stop');
+      if (tap && 'onaudioprocess' in tap) tap.onaudioprocess = null;
+      nodes = [];
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+    }
+
+    return rx;
+  }
+
+  return { create };
+});
+
+</script>
+<script>
+/*
+ * checkers.js — the rules of checkers, and one player's end of a game played over sound.
+ * Pure functions and plain objects: no DOM, no audio. Loads as a global (ChamberCheckers) in the browser,
+ * and as a CommonJS module in Node for testing. It does not need codec.js: a move goes out as the five
+ * numbers of a codec packet ({ X, Y, A, L, S }), and whoever owns the speaker turns those into sound.
+ *
+ * Squares: column 0..7 left to right and row 0..7 bottom to top, AS RED SEES THE BOARD. Both players use
+ * these same numbers (black's screen is turned round, the numbers are not). Pieces live on the squares where
+ * column + row is even. Red starts on rows 0 to 2 and moves up; black starts on rows 5 to 7 and moves down.
+ *
+ * Rules as played here (Tom, 3 Dec 2026: standard starting position, red moves first):
+ *   - a man steps one square diagonally forward, or jumps an enemy piece next to it onto the empty square beyond;
+ *   - a jump is NOT forced: you may always make a plain step instead (easier to explain to an audience);
+ *   - but once a piece has jumped and can jump again, it must: the same side moves again, with that piece
+ *     (each jump is one move, so one four-note message);
+ *   - a man that reaches the far row becomes a king and its turn ends there; a king steps and jumps both ways;
+ *   - a side with no piece left, or no move on its turn, has lost.
+ *
+ * state: { board, turn, n, chain, winner }
+ *   board[row * 8 + col]   'r' 'R' (red man, king), 'b' 'B' (black), or null
+ *   turn                   'red' or 'black': whose move it is
+ *   n                      how many moves have been made (the next move is number n)
+ *   chain                  { c, r } of the piece that must jump again, or null
+ *   winner                 'red', 'black' or null
+ * move: { fc, fr, tc, tr }  from column, from row, to column, to row
+ */
+(function (root, factory) {
+  const api = factory();
+  root.ChamberCheckers = api;   // always set the global too (see the note in codec.js)
+  if (typeof module === 'object' && module.exports) module.exports = api;
+})(typeof self !== 'undefined' ? self : globalThis, function () {
+  'use strict';
+
+  const idx = (c, r) => r * 8 + c;
+  const onBoard = (c, r) => c >= 0 && c < 8 && r >= 0 && r < 8;
+  const sideOf = (p) => (p === 'r' || p === 'R' ? 'red' : p === 'b' || p === 'B' ? 'black' : null);
+  const other = (side) => (side === 'red' ? 'black' : 'red');
+
+  function newGame() {
+    const board = new Array(64).fill(null);
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      if ((c + r) % 2) continue;
+      if (r < 3) board[idx(c, r)] = 'r';
+      if (r > 4) board[idx(c, r)] = 'b';
+    }
+    return { board, turn: 'red', n: 0, chain: null, winner: null };
+  }
+
+  // Every move the piece on (c, r) could make, whoever's turn it is. jumpsOnly: leave out plain steps.
+  function pieceMoves(s, c, r, jumpsOnly) {
+    const p = s.board[idx(c, r)], side = sideOf(p), out = [];
+    if (!side) return out;
+    const king = p === 'R' || p === 'B';
+    const rows = king ? [1, -1] : [side === 'red' ? 1 : -1];
+    for (const dr of rows) for (const dc of [-1, 1]) {
+      const c1 = c + dc, r1 = r + dr, c2 = c + 2 * dc, r2 = r + 2 * dr;
+      if (!onBoard(c1, r1)) continue;
+      const q = s.board[idx(c1, r1)];
+      if (!q) { if (!jumpsOnly) out.push({ fc: c, fr: r, tc: c1, tr: r1, jump: false }); }
+      else if (sideOf(q) !== side && onBoard(c2, r2) && !s.board[idx(c2, r2)]) out.push({ fc: c, fr: r, tc: c2, tr: r2, jump: true });
+    }
+    return out;
+  }
+
+  // Every move open to the side whose turn it is.
+  function legalMoves(s) {
+    if (s.winner) return [];
+    if (s.chain) return pieceMoves(s, s.chain.c, s.chain.r, true);
+    const out = [];
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (sideOf(s.board[idx(c, r)]) === s.turn) out.push(...pieceMoves(s, c, r, false));
+    return out;
+  }
+
+  // Make move m for the side whose turn it is. Returns { ok: true, state, captured, crowned, again } with a NEW state
+  // (the old one is left as it was), or { ok: false, why } with a reason a ten-year-old can read.
+  // captured: { c, r } of the piece taken, or null. again: the same side must move again (another jump).
+  function play(s, m) {
+    const no = (why) => ({ ok: false, why });
+    if (s.winner) return no('the game is over');
+    if (![m.fc, m.fr, m.tc, m.tr].every((v) => Number.isInteger(v) && v >= 0 && v < 8)) return no('that is not a square on the board');
+    const p = s.board[idx(m.fc, m.fr)];
+    if (sideOf(p) !== s.turn) return no('there is no ' + s.turn + ' piece on that square');
+    if (s.chain && (s.chain.c !== m.fc || s.chain.r !== m.fr)) return no('the piece that just jumped must jump again');
+    const found = legalMoves(s).find((k) => k.fc === m.fc && k.fr === m.fr && k.tc === m.tc && k.tr === m.tr);
+    if (!found) return no(s.chain ? 'the piece that just jumped must jump again' : 'that piece cannot go there');
+
+    const board = s.board.slice();
+    board[idx(m.fc, m.fr)] = null;
+    let captured = null;
+    if (found.jump) { captured = { c: (m.fc + m.tc) / 2, r: (m.fr + m.tr) / 2 }; board[idx(captured.c, captured.r)] = null; }
+    const crowned = (p === 'r' && m.tr === 7) || (p === 'b' && m.tr === 0);
+    board[idx(m.tc, m.tr)] = crowned ? p.toUpperCase() : p;
+    const next = { board, turn: s.turn, n: s.n + 1, chain: null, winner: null };
+    const again = found.jump && !crowned && pieceMoves(next, m.tc, m.tr, true).length > 0;
+    if (again) next.chain = { c: m.tc, r: m.tr };
+    else next.turn = other(s.turn);
+    if (!legalMoves(next).length) next.winner = other(next.turn);   // nothing to move, or nothing left to move with
+    return { ok: true, state: next, captured, crowned, again };
+  }
+
+  function count(s, side) { return s.board.filter((p) => sideOf(p) === side).length; }
+
+  // ---- One player's end of a game played over sound -----------------------------
+  // A move is one codec packet: X, Y = the square it leaves; A, L = the square it lands on; S = the move's
+  // number (0, 1, 2, ... wrapping at 16), counted over both sides' moves.
+  //
+  //   const pl = createPlayer('red', { send });   send(q) is called with each packet { X, Y, A, L, S } to sound
+  //   pl.move(m)      my own move: played on my board and sent. Returns what play() returns.
+  //   pl.hear(q)      a packet from the other side. Returns { kind: 'move', ... } (it was their next move and legal:
+  //                   now on my board), { kind: 'repeat' } (a move I already have, heard again) or
+  //                   { kind: 'refused', why } ("heard, not understood": my board is left alone)
+  //   pl.resend()     send again every move of mine the other side has not yet answered; returns how many
+  //   pl.pending      those moves, as packets, oldest first
+  //   pl.state        my board;  pl.log: every move on it, in order: { n, side, m }
+  //
+  // There is no separate "got it" message. The other side's next move is the answer: until I hear it I keep
+  // sending mine again (the page calls resend() every few seconds). After two jumps in a row both are sent again,
+  // in order, so a listener who missed the first can still follow. Move numbers keep the two boards in step: a move
+  // heard twice is played once, and a move that arrives out of turn or early is refused, never guessed at.
+  const AFTER_WIN = 10;   // the winning move is never answered, so it is sent again this many times and then left
+
+  function createPlayer(side, opts) {
+    const send = (opts && opts.send) || function () {};
+    const pl = { side, state: newGame(), pending: [], log: [], move, hear, resend, reset };
+    let afterWin = 0;
+
+    function reset() { pl.state = newGame(); pl.pending = []; pl.log = []; afterWin = 0; }
+
+    function move(m) {
+      if (!pl.state.winner && pl.state.turn !== side) return { ok: false, why: 'it is not your turn' };
+      const n = pl.state.n, res = play(pl.state, m);
+      if (!res.ok) return res;
+      pl.state = res.state;
+      pl.log.push({ n, side, m: { fc: m.fc, fr: m.fr, tc: m.tc, tr: m.tr } });
+      const q = { X: m.fc, Y: m.fr, A: m.tc, L: m.tr, S: n % 16 };
+      pl.pending.push(q);
+      send(q);
+      return res;
+    }
+
+    function hear(q) {
+      const m = { fc: q.X, fr: q.Y, tc: q.A, tr: q.L }, s = pl.state;
+      const had = pl.log.some((e) => e.side !== side && e.n > s.n - 16 && e.n % 16 === q.S &&
+        e.m.fc === m.fc && e.m.fr === m.fr && e.m.tc === m.tc && e.m.tr === m.tr);
+      if (had) return { kind: 'repeat' };
+      if (s.winner) return { kind: 'refused', why: 'the game is over' };
+      if (s.turn === side) return { kind: 'refused', why: 'it is not ' + other(side) + '\'s turn' };
+      if (q.S !== s.n % 16) return { kind: 'refused', why: 'that is not the next move (an earlier one was missed)' };
+      const res = play(s, m);
+      if (!res.ok) return { kind: 'refused', why: res.why };
+      pl.state = res.state;
+      pl.log.push({ n: s.n, side: other(side), m });
+      pl.pending = [];   // their move is the answer to mine
+      return Object.assign({ kind: 'move', m }, res);
+    }
+
+    function resend() {
+      if (pl.state.winner && afterWin++ >= AFTER_WIN) return 0;
+      for (const q of pl.pending) send(q);
+      return pl.pending.length;
+    }
+
+    return pl;
+  }
+
+  return { idx, sideOf, other, newGame, pieceMoves, legalMoves, play, count, createPlayer, AFTER_WIN };
+});
+
+</script>
+<script>
+(function () {
+  'use strict';
+  const C = ChamberCodec, K = ChamberCheckers, $ = (id) => document.getElementById(id);
+  // Each side sends in its own set of tones and listens only for the other's, so a computer never hears itself.
+  // Red: plain tones. Black: musical notes (no held note). The paired runs of 3 Dec 2026 are why the sets are kept apart.
+  const PLAN = { red: 'plain', black: 'musical' };
+  const QUIET_S = 2.5;      // an unanswered move is sent again after this much quiet
+  let side = new URLSearchParams(location.search).get('side');
+  if (side !== 'red' && side !== 'black') side = null;
+  let pl = null, ctx = null, rx = null, nextT = 0, sel = null, last = null, rejected = 0, micOn = false;
+  const sent = [];          // every packet sounded, with its samples: { q, samples } (the browser test carries these across)
+
+  // ---- board -------------------------------------------------------------------
+  const shown = (v) => v + 1;                      // squares are 0..7 inside, 1..8 on the screen (as on the teaching page)
+  const order = () => (side === 'black' ? { rows: [0, 1, 2, 3, 4, 5, 6, 7], cols: [7, 6, 5, 4, 3, 2, 1, 0] } : { rows: [7, 6, 5, 4, 3, 2, 1, 0], cols: [0, 1, 2, 3, 4, 5, 6, 7] });
+  function buildBoard() {
+    const o = order(), board = $('board');
+    board.textContent = ''; $('rowNums').textContent = ''; $('colNums').textContent = '';
+    for (const r of o.rows) { const d = document.createElement('div'); d.textContent = shown(r); $('rowNums').appendChild(d); }
+    for (const c of o.cols) { const d = document.createElement('div'); d.textContent = shown(c); $('colNums').appendChild(d); }
+    for (const r of o.rows) for (const c of o.cols) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'sq' + ((c + r) % 2 ? '' : ' dk'); b.id = 'sq' + c + r; b.dataset.c = c; b.dataset.r = r;
+      b.addEventListener('click', () => clickSquare(c, r));
+      board.appendChild(b);
+    }
+  }
+  const targets = () => (sel ? K.legalMoves(pl.state).filter((m) => m.fc === sel.c && m.fr === sel.r) : []);
+  function draw() {
+    const s = pl.state, myTurn = s.turn === side && !s.winner;
+    if (myTurn && s.chain) sel = { c: s.chain.c, r: s.chain.r };
+    const to = myTurn ? targets() : [];
+    const movable = myTurn ? K.legalMoves(s) : [];
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      const b = $('sq' + c + r), p = s.board[K.idx(c, r)], who = K.sideOf(p);
+      b.textContent = '';
+      if (p) { const d = document.createElement('span'); d.className = 'pc ' + who; d.textContent = p === 'R' || p === 'B' ? '♛' : ''; b.appendChild(d); }
+      b.classList.toggle('mine', movable.some((m) => m.fc === c && m.fr === r));
+      b.classList.toggle('sel', !!sel && sel.c === c && sel.r === r);
+      b.classList.toggle('to', to.some((m) => m.tc === c && m.tr === r));
+      b.classList.toggle('last', !!last && ((last.fc === c && last.fr === r) || (last.tc === c && last.tr === r)));
+      b.setAttribute('aria-label', 'across ' + shown(c) + ', up ' + shown(r) + (p ? ', ' + who + (p === 'R' || p === 'B' ? ' king' : ' piece') : (c + r) % 2 ? '' : ', empty'));
+    }
+    $('nRed').textContent = K.count(s, 'red'); $('nBlack').textContent = K.count(s, 'black');
+    const them = K.other(side);
+    $('turn').textContent = s.winner ? (s.winner === side ? 'You win!' : cap(s.winner) + ' wins.')
+      : myTurn ? (s.chain ? 'Jump again with the same piece.' : 'Your turn.')
+      : pl.pending.length ? 'Sending your move. Waiting for ' + them + '’s answer…' : 'Waiting for ' + them + '’s move…';
+  }
+  const cap = (w) => w[0].toUpperCase() + w.slice(1);
+  function four(el, m, live) {
+    el.textContent = ''; el.classList.toggle('live', !!live);
+    if (!m) return;
+    [m.fc, m.fr, '→', m.tc, m.tr].forEach((v) => { const e = document.createElement(typeof v === 'number' ? 'b' : 'span'); e.textContent = typeof v === 'number' ? shown(v) : v; el.appendChild(e); });
+  }
+
+  function clickSquare(c, r) {
+    const s = pl.state;
+    if (s.winner || s.turn !== side) return;
+    if (sel && K.legalMoves(s).some((m) => m.fc === sel.c && m.fr === sel.r && m.tc === c && m.tr === r)) {
+      const m = { fc: sel.c, fr: sel.r, tc: c, tr: r }, res = pl.move(m);
+      if (res.ok) {
+        sel = null; last = m;
+        four($('sentFour'), m, true);
+        $('sentSay').textContent = (res.captured ? 'A jump: one piece taken. ' : '') + (res.crowned ? 'Crowned! ' : '') + 'Sent as four notes.';
+      }
+    } else if (!s.chain) {
+      sel = K.sideOf(s.board[K.idx(c, r)]) === side && K.legalMoves(s).some((m) => m.fc === c && m.fr === r) ? { c, r } : null;
+    }
+    draw();
+  }
+
+  // ---- sound out -----------------------------------------------------------------
+  function sound(q) {
+    if (!ctx) return;
+    const samples = C.encodePacket(q, ctx.sampleRate, C.PLANS[PLAN[side]]);
+    sent.push({ q, samples });
+    const buf = ctx.createBuffer(1, samples.length, ctx.sampleRate);
+    buf.copyToChannel(samples, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buf; src.connect(ctx.destination);
+    const when = Math.max(nextT, ctx.currentTime + 0.05);   // one after another, never on top of one another
+    src.start(when);
+    nextT = when + samples.length / ctx.sampleRate;
+  }
+
+  // ---- sound in ------------------------------------------------------------------
+  function onPackets(list) {
+    for (const p of list) {
+      const res = pl.hear(p), m = { fc: p.X, fr: p.Y, tc: p.A, tr: p.L };
+      if (res.kind === 'repeat') continue;
+      four($('heardFour'), m, res.kind === 'move');
+      const say = $('heardSay');
+      if (res.kind === 'move') {
+        last = m; sel = null;
+        say.className = 'good';
+        say.textContent = cap(K.other(side)) + ' moved' + (res.captured ? ' and took a piece' : '') + (res.crowned ? ', and was crowned' : '') + '.';
+        four($('sentFour'), pl.log.filter((e) => e.side === side).map((e) => e.m).pop() || null, false);
+      } else {
+        say.className = 'bad';
+        say.textContent = 'Heard, not understood: ' + res.why + '. Board unchanged.';
+      }
+    }
+    draw();
+  }
+  function tick() {
+    if (!ctx || !pl) return;
+    if (rx) {
+      if (micOn) $('level').value = Math.min(1, rx.level * 8);
+      if (rx.stats.rejected > rejected) {   // tones arrived but failed the check: nothing is guessed
+        rejected = rx.stats.rejected;
+        $('heardSay').className = 'bad'; $('heardSay').textContent = 'Heard, not understood: the notes did not pass their check. Waiting to hear it again.';
+      }
+    }
+    if (pl.pending.length && ctx.currentTime > nextT + QUIET_S) { if (pl.resend()) $('sentSay').textContent = 'No answer yet: sent again.'; }
+  }
+
+  // ---- start ---------------------------------------------------------------------
+  function newGame() {
+    pl = K.createPlayer(side, { send: sound });
+    sel = null; last = null;
+    four($('sentFour'), null); four($('heardFour'), null); $('sentSay').textContent = ''; $('heardSay').textContent = '';
+    draw();
+  }
+  async function start(as) {
+    side = as;
+    document.body.dataset.side = side;
+    $('who').innerHTML = '<i style="background:var(--' + side + ')"></i>You are ' + side.toUpperCase() + (side === 'red' ? ' (you move first)' : '');
+    buildBoard(); newGame();
+    $('startBox').hidden = true;
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    try { await ctx.resume(); } catch (e) { /* stays suspended until a click */ }
+    rx = ChamberReceiver.create(ctx.sampleRate, { plans: [PLAN[K.other(side)]], onPackets });
+    try { await rx.listen(ctx); micOn = true; $('micSay').textContent = ''; }
+    catch (e) { $('micSay').className = 'bad'; $('micSay').textContent = 'No microphone: this board can send but cannot hear.'; }
+    setInterval(tick, 200);
+  }
+  for (const s of side ? [side] : ['red', 'black']) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.id = 'start_' + s; b.textContent = side ? 'Start as ' + s : 'Play ' + s;
+    b.addEventListener('click', () => start(s));
+    $('startBtns').appendChild(b);
+  }
+  $('newBtn').addEventListener('click', newGame);
+
+  // For the browser tests: the game, the sounds made, and a way to play sound into this board without a microphone.
+  window.__ck = {
+    get pl() { return pl; }, sent,
+    feed: (arr) => (rx ? rx.feed(Float32Array.from(arr)).length : 0),
+    tick, get behind() { return ctx ? nextT - ctx.currentTime : 0; }, get rate() { return ctx ? ctx.sampleRate : 0; },
+  };
+})();
+</script>
+</body>
+</html>
