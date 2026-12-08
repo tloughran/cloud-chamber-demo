@@ -45,6 +45,7 @@ aside { display:flex; flex-direction:column; gap:12px; max-width:420px; align-se
 .four b { display:inline-grid; place-items:center; width:1.5em; height:1.5em; border-radius:8px; background:#22305a; border:2px solid var(--line); }
 .four.live b { border-color:var(--acc); background:#2b3c70; }
 .msg p { margin:6px 0 0; min-height:1.4em; }
+#again { margin-top:6px; } #again button { font-size:.9rem; padding:4px 10px; margin-right:6px; }
 .bad { color:var(--no); } .good { color:var(--ok); }
 meter { width:140px; height:1em; vertical-align:middle; }
 #ver { position:fixed; top:6px; right:10px; font-size:.85rem; color:var(--soft); }
@@ -52,13 +53,13 @@ meter { width:140px; height:1em; vertical-align:middle; }
 #startBox button { font-size:1.5rem; padding:16px 26px; margin:8px; }
 #startBox[hidden] { display:none; }
 /* A short screen (the Dell's own panel is 768 high): smaller type so the right-hand column never runs off the bottom, even when the turn line wraps. */
-@media (max-height: 800px) and (min-width: 761px) { body { font-size: 16px; } aside { gap: 8px; } }
+@media (max-height: 800px) and (min-width: 761px) { body { font-size: 16px; } aside { gap: 6px; } .four { font-size: 1.6rem; } #turn { font-size: 1.4rem; min-height: 2.9em; } .msg { padding: 8px 12px; } }
 @media (max-width: 760px) { main { grid-template-columns: 1fr; height:auto; } .boardwrap { --size: min(92vw - 2em, 70vh); } }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<span id="ver">Checkers <span id="buildNote">3.1</span></span>
+<span id="ver">Checkers <span id="buildNote">3.2</span></span>
 <main>
   <div class="boardwrap">
     <div class="rows" id="rowNums" aria-hidden="true"></div>
@@ -75,6 +76,7 @@ meter { width:140px; height:1em; vertical-align:middle; }
       <h2>Your last move, as sent</h2>
       <div class="four" id="sentFour"></div>
       <p id="sentSay" class="soft"></p>
+      <div id="again" hidden><button id="againBtn" type="button">Send again</button><button id="keepBtn" type="button">Keep trying</button></div>
     </div>
     <div class="msg">
       <h2>Heard from the other board</h2>
@@ -790,8 +792,9 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   //   pl.pending      those moves, as packets, oldest first
   //   pl.state        my board;  pl.log: every move on it, in order: { n, side, m }
   //
-  // There is no separate "got it" message. The other side's next move is the answer: until I hear it I keep
-  // sending mine again (the page calls resend() every few seconds). After two jumps in a row both are sent again,
+  // There is no separate "got it" message. The other side's next move is the answer: until I hear it mine may be
+  // sent again with resend(). How often is the page's business (from Checkers 3.2: three times in all, then only when
+  // a player presses a button, or when the other side is heard repeating a move this side has already answered). After two jumps in a row both are sent again,
   // in order, so a listener who missed the first can still follow. Move numbers keep the two boards in step: a move
   // heard twice is played once, and a move that arrives out of turn or early is refused, never guessed at.
   const AFTER_WIN = 10;   // the winning move is never answered, so it is sent again this many times and then left
@@ -851,12 +854,14 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   // Each side sends in its own set of tones and listens only for the other's, so a computer never hears itself.
   // Red: plain tones. Black: musical notes (no held note). The paired runs of 3 Dec 2026 are why the sets are kept apart.
   const PLAN = { red: 'plain', black: 'musical' };
-  const QUIET_S = 2.5;      // an unanswered move is sent again after this much quiet
+  const QUIET_S = 2.5;      // an unanswered move is sent again after this much quiet...
+  const TRIES = 3;          // ...but it sounds only this many times in all. Then the board is silent until a button is pressed
+                            // (Tom, 8 Dec 2026: endless repetition is a no-go; "essential for player sanity").
   const AUTO_S = 1.5;       // autoplay waits this long before it moves, so the move just heard can be seen first
   const params = new URLSearchParams(location.search);
   let side = params.get('side');
   if (side !== 'red' && side !== 'black') side = null;
-  let pl = null, ctx = null, rx = null, nextT = 0, sel = null, last = null, rejected = 0, micOn = false, autoAt = null;
+  let pl = null, ctx = null, rx = null, nextT = 0, sel = null, last = null, rejected = 0, micOn = false, autoAt = null, tries = 0, keep = false, cand = 0, quietNow = false;
   const sent = [];          // every packet sounded, with its samples: { q, samples } (the browser test carries these across)
 
   // ---- board -------------------------------------------------------------------
@@ -894,7 +899,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     const them = K.other(side);
     $('turn').textContent = s.winner ? (s.winner === side ? 'You win!' : cap(s.winner) + ' wins.')
       : myTurn ? ($('auto').checked ? 'Autoplay is choosing a move\u2026' : s.chain ? 'Jump again with the same piece.' : 'Your turn.')
-      : pl.pending.length ? 'Sending your move. Waiting for ' + them + '’s answer…' : 'Waiting for ' + them + '’s move…';
+      : pl.pending.length && !quietNow ? 'Sending your move. Waiting for ' + them + '’s answer…' : 'Waiting for ' + them + '’s move…';
   }
   const cap = (w) => w[0].toUpperCase() + w.slice(1);
   function four(el, m, live) {
@@ -907,7 +912,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   function doMove(m) {
     const res = pl.move(m);
     if (!res.ok) return res;
-    sel = null; last = m;
+    sel = null; last = m; tries = 1; keep = false; cand = 0;
     four($('sentFour'), m, true);
     $('sentSay').textContent = (res.captured ? 'A jump: one piece taken. ' : '') + (res.crowned ? 'Crowned! ' : '') + 'Sent as four notes.';
     return res;
@@ -942,26 +947,43 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   function onPackets(list) {
     for (const p of list) {
       const res = pl.hear(p), m = { fc: p.X, fr: p.Y, tc: p.A, tr: p.L };
-      if (res.kind === 'repeat') continue;
+      if (res.kind === 'repeat') {
+        // They are sending a move I have already answered, so they did not hear my answer: give it once more.
+        if (pl.pending.length && ctx && ctx.currentTime > nextT && pl.resend()) $('sentSay').textContent = 'The other board asked again: your move was sent again.';
+        continue;
+      }
       four($('heardFour'), m, res.kind === 'move');
       const say = $('heardSay');
       if (res.kind === 'move') {
-        last = m; sel = null;
+        last = m; sel = null; keep = false; cand = 0;
         say.className = 'good';
         say.textContent = cap(K.other(side)) + ' moved' + (res.captured ? ' and took a piece' : '') + (res.crowned ? ', and was crowned' : '') + '.';
         four($('sentFour'), pl.log.filter((e) => e.side === side).map((e) => e.m).pop() || null, false);
       } else {
         say.className = 'bad';
         say.textContent = 'Heard, not understood: ' + res.why + '. Board unchanged.';
+        candidate(1);
       }
     }
     draw();
   }
+  // The other board's notes were heard but could not be taken as a move (a "candidate"). The second time that happens
+  // while my own move is still being repeated, mine stops: the other board is plainly sending, and two boards sounding
+  // at once is what spoils both (Tom, 8 Dec 2026: "so there's almost never endless overlap"). The buttons then offer more.
+  function candidate(k) {
+    cand += k;
+    if (cand < 2 || !pl.pending.length || (tries >= TRIES && !keep)) return;
+    tries = Math.max(tries, TRIES); keep = false;
+    $('sentSay').textContent = 'The other board is sending, so yours has stopped to let it be heard.';
+    $('again').hidden = false;   // (so the "sent N times" line does not replace this one)
+  }
+
   function tick() {
     if (!ctx || !pl) return;
     if (rx) {
       if (micOn) $('level').value = Math.min(1, rx.level * 8);
       if (rx.stats.rejected > rejected) {   // tones arrived but failed the check: nothing is guessed
+        candidate(rx.stats.rejected - rejected);
         rejected = rx.stats.rejected;
         $('heardSay').className = 'bad'; $('heardSay').textContent = 'Heard, not understood: the notes did not pass their check. Waiting to hear it again.';
       }
@@ -971,13 +993,21 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     if (!mine || !$('auto').checked) autoAt = null;
     else if (autoAt === null) autoAt = performance.now() + AUTO_S * 1000;
     else if (performance.now() >= autoAt) { autoAt = null; const m = K.pickMove(pl.state); if (m) { doMove(m); draw(); } }
-    if (pl.pending.length && ctx.currentTime > nextT + QUIET_S) { if (pl.resend()) $('sentSay').textContent = 'No answer yet: sent again.'; }
+    if (pl.pending.length && ctx.currentTime > nextT + QUIET_S && (keep || tries < TRIES) && pl.resend()) {
+      tries++;
+      $('sentSay').textContent = keep ? 'Still no answer: sending again until you press Stop.' : 'No answer yet: sent again (' + tries + ' of ' + TRIES + ').';
+    }
+    // Out of tries and the last sound has finished: quiet now, and the player chooses.
+    const stuck = pl.pending.length > 0 && (keep || (tries >= TRIES && ctx.currentTime > nextT));
+    if (stuck && !keep && $('again').hidden) $('sentSay').textContent = 'Sent ' + tries + ' times, no answer. Quiet now: your choice.';
+    if ((stuck && !keep) !== quietNow) { quietNow = stuck && !keep; draw(); }   // the turn line must not say "Sending" once the board is quiet
+    $('again').hidden = !stuck; $('againBtn').hidden = keep; $('keepBtn').textContent = keep ? 'Stop repeating' : 'Keep trying';
   }
 
   // ---- start ---------------------------------------------------------------------
   function newGame() {
     pl = K.createPlayer(side, { send: sound });
-    sel = null; last = null;
+    sel = null; last = null; tries = 0; keep = false; cand = 0; $('again').hidden = true;
     four($('sentFour'), null); four($('heardFour'), null); $('sentSay').textContent = ''; $('heardSay').textContent = '';
     draw();
   }
@@ -1001,6 +1031,8 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     $('startBtns').appendChild(b);
   }
   $('newBtn').addEventListener('click', newGame);
+  $('againBtn').addEventListener('click', () => { if (pl.resend()) { tries++; $('again').hidden = true; $('sentSay').textContent = 'Sent once more (' + tries + ' times in all).'; } });
+  $('keepBtn').addEventListener('click', () => { keep = !keep; if (!keep) $('sentSay').textContent = 'Stopped. Sent ' + tries + ' times, no answer.'; tick(); });
   $('auto').checked = params.get('auto') === '1';   // ...checkers.html?side=black&auto=1 opens a board that plays by itself
   $('auto').addEventListener('change', () => { if (pl) draw(); });
 
