@@ -45,7 +45,7 @@ aside { display:flex; flex-direction:column; gap:12px; max-width:420px; align-se
 .four b { display:inline-grid; place-items:center; width:1.5em; height:1.5em; border-radius:8px; background:#22305a; border:2px solid var(--line); }
 .four.live b { border-color:var(--acc); background:#2b3c70; }
 .msg p { margin:6px 0 0; min-height:1.4em; }
-#again { margin-top:6px; } #again button { font-size:.9rem; padding:4px 10px; margin-right:6px; }
+#again { margin-top:6px; } #again button, #micBtn { font-size:.9rem; padding:4px 10px; margin-right:6px; }
 .bad { color:var(--no); } .good { color:var(--ok); }
 meter { width:140px; height:1em; vertical-align:middle; }
 #ver { position:fixed; top:6px; right:10px; font-size:.85rem; color:var(--soft); }
@@ -59,7 +59,7 @@ meter { width:140px; height:1em; vertical-align:middle; }
 </style>
 </head>
 <body>
-<span id="ver">Checkers <span id="buildNote">4.0</span></span>
+<span id="ver">Checkers <span id="buildNote">4.1</span></span>
 <main>
   <div class="boardwrap">
     <div class="rows" id="rowNums" aria-hidden="true"></div>
@@ -84,7 +84,7 @@ meter { width:140px; height:1em; vertical-align:middle; }
       <p id="heardSay" class="soft" role="status" aria-live="polite"></p>
     </div>
     <div>Pieces left: red <b id="nRed">12</b>, black <b id="nBlack">12</b></div>
-    <div><label>Microphone <meter id="level" min="0" max="1" low="0.15" optimum="0.6" value="0"></meter></label> <span id="micSay" class="soft"></span> <span id="tally" class="soft"></span></div>
+    <div><label>Microphone <meter id="level" min="0" max="1" low="0.15" optimum="0.6" value="0"></meter></label> <span id="micSay" class="soft"></span> <button id="micBtn" type="button" hidden>Restart microphone</button> <span id="tally" class="soft"></span></div>
     <div><label><input type="checkbox" id="auto"> Autoplay: this board picks its own moves</label></div>
     <div><button id="newBtn" type="button">New game</button> <span class="soft">Press it on both boards.</span></div>
     <p class="soft">A move is four numbers: the square you leave (across, up) and the square you land on (across, up). Each number is a note.
@@ -879,13 +879,15 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   const GAP_MS = 1100;      // after the other board's notes are heard, this board waits this long before sounding again, so the
                             // two take turns in each other's gaps instead of sounding together (3.3)
   const CLEAR_MS = 4000;    // ...and this long once the other board has twice been heard without being understood (see candidate())
+  const ANSWERS = 3;        // a move is sent again in answer to the other board's repeats at most this many times; then the buttons
+  const MIC_DEAD_MS = 3000; // no sound at all from the microphone for this long (not even room noise): it has stopped
   const TRIES = 3;          // ...but it sounds only this many times in all. Then the board is silent until a button is pressed
                             // (Tom, 8 Dec 2026: endless repetition is a no-go; "essential for player sanity").
   const AUTO_S = 1.5;       // autoplay waits this long before it moves, so the move just heard can be seen first
   const params = new URLSearchParams(location.search);
   let side = params.get('side');
   if (side !== 'red' && side !== 'black') side = null;
-  let pl = null, ctx = null, rx = null, nextT = 0, sel = null, last = null, rejected = 0, micOn = false, autoAt = null, tries = 0, keep = false, cand = 0, quietNow = false, syncSeen = 0, lastHeardAt = -1e9, wantAnswer = false;
+  let pl = null, ctx = null, rx = null, nextT = 0, sel = null, last = null, rejected = 0, micOn = false, autoAt = null, tries = 0, keep = false, cand = 0, quietNow = false, syncSeen = 0, lastHeardAt = -1e9, wantAnswer = false, answers = 0, heardSeen = 0, micAliveAt = 0, micTried = false, micBusy = false;
   const sent = [];          // every packet sounded, with its samples: { q, samples } (the browser test carries these across)
 
   // ---- board -------------------------------------------------------------------
@@ -936,7 +938,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   function doMove(m) {
     const res = pl.move(m);
     if (!res.ok) return res;
-    sel = null; last = m; tries = 1; keep = false; cand = 0;
+    sel = null; last = m; tries = 1; keep = false; cand = 0; answers = 0;
     four($('sentFour'), m, true);
     $('sentSay').textContent = (res.captured ? 'A jump: one piece taken. ' : '') + (res.crowned ? 'Crowned! ' : '') + 'Sent as four notes.';
     return res;
@@ -974,7 +976,8 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
       if (res.kind === 'repeat') {
         // They are sending a move I have already answered, so they did not hear my answer: give it once more.
         // (Not at once: they may be sending two moves one after the other. tick() sends it in the next gap.)
-        if (pl.pending.length) wantAnswer = true;
+        if (pl.pending.length && answers < ANSWERS) wantAnswer = true;
+        else if (pl.pending.length) $('sentSay').textContent = 'The other board keeps asking but is not taking your move. Quiet now: your choice.';
         continue;
       }
       four($('heardFour'), m, res.kind === 'move');
@@ -1004,8 +1007,20 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
 
   function tick() {
     if (!ctx || !pl) return;
+    if (ctx.state !== 'running') $('micSay').textContent = 'Sound is paused: tap the page.';
     if (rx) {
       if (micOn) $('level').value = Math.min(1, rx.level * 8);
+      // Is the microphone still alive? A live one always gives something, if only room noise. Phones stop it (or hand
+      // over silence) after a call, an alarm, a lock or a switch to another app, and the board then sends but never hears.
+      if (micOn && !micBusy) {
+        const now = performance.now();
+        if (rx.heard !== heardSeen && rx.level > 0) micAliveAt = now;
+        heardSeen = rx.heard;
+        if (now - micAliveAt > MIC_DEAD_MS) {
+          if (!micTried) { micTried = true; startMic('The microphone had stopped; it was started again.'); }
+          else { $('micSay').className = 'bad'; $('micSay').textContent = 'The microphone has stopped: this board cannot hear.'; $('micBtn').hidden = false; }
+        } else if (ctx.state === 'running' && /stopped: this board|paused/.test($('micSay').textContent)) { $('micSay').textContent = ''; $('micBtn').hidden = true; }
+      }
       if (rx.stats.syncRuns > syncSeen) { syncSeen = rx.stats.syncRuns; lastHeardAt = performance.now(); }   // the other board's notes, understood or not
       $('tally').textContent = rx.stats.syncRuns ? 'Heard ' + rx.stats.valid + ' clear, ' + rx.stats.rejected + ' unclear.' : '';
       if (rx.stats.rejected > rejected) {   // tones arrived but failed the check: nothing is guessed
@@ -1023,7 +1038,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     if (!pl.pending.length) wantAnswer = false;
     else if (wantAnswer && airClear && ctx.currentTime > nextT) {
       wantAnswer = false;
-      if (pl.resend()) $('sentSay').textContent = 'The other board asked again: your move was sent again.';
+      if (pl.resend()) { answers++; $('sentSay').textContent = 'The other board asked again: your move was sent again.'; }
     }
     if (pl.pending.length && airClear && ctx.currentTime > nextT + QUIET_S && (keep || tries < TRIES) && pl.resend()) {
       tries++;
@@ -1039,7 +1054,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   // ---- start ---------------------------------------------------------------------
   function newGame() {
     pl = K.createPlayer(side, { send: sound });
-    sel = null; last = null; tries = 0; keep = false; cand = 0; wantAnswer = false; $('again').hidden = true;
+    sel = null; last = null; tries = 0; keep = false; cand = 0; wantAnswer = false; answers = 0; $('again').hidden = true;
     four($('sentFour'), null); four($('heardFour'), null); $('sentSay').textContent = ''; $('heardSay').textContent = '';
     draw();
   }
@@ -1051,10 +1066,19 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     $('startBox').hidden = true;
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     try { await ctx.resume(); } catch (e) { /* stays suspended until a click */ }
-    rx = ChamberReceiver.create(ctx.sampleRate, { plans: [PLAN[K.other(side)]], onPackets });
-    try { await rx.listen(ctx); micOn = true; $('micSay').textContent = ''; }
-    catch (e) { $('micSay').className = 'bad'; $('micSay').textContent = 'No microphone: this board can send but cannot hear.'; }
+    await startMic('');
     setInterval(tick, 200);
+  }
+  // Start listening, or start again after the microphone has stopped (a new receiver: the old one cannot be reopened).
+  async function startMic(say) {
+    micBusy = true;
+    if (rx) { try { rx.close(); } catch (e) { /* already closed */ } }
+    rx = ChamberReceiver.create(ctx.sampleRate, { plans: [PLAN[K.other(side)]], onPackets });
+    syncSeen = 0; rejected = 0; heardSeen = 0;
+    try { await ctx.resume(); } catch (e) { /* needs a tap */ }
+    try { await rx.listen(ctx); micOn = true; $('micSay').className = 'soft'; $('micSay').textContent = say; $('micBtn').hidden = true; }
+    catch (e) { micOn = false; $('micSay').className = 'bad'; $('micSay').textContent = 'No microphone: this board can send but cannot hear.'; }
+    micAliveAt = performance.now(); micBusy = false;
   }
   for (const s of side ? [side] : ['red', 'black']) {
     const b = document.createElement('button');
@@ -1063,6 +1087,9 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     $('startBtns').appendChild(b);
   }
   $('newBtn').addEventListener('click', newGame);
+  $('micBtn').addEventListener('click', () => { micTried = true; startMic('Microphone restarted.'); });
+  // A phone pauses the page's sound after an interruption and only a tap may start it again: any tap will do.
+  document.addEventListener('pointerdown', () => { if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); });
   $('againBtn').addEventListener('click', () => { if (pl.resend()) { tries++; $('again').hidden = true; $('sentSay').textContent = 'Sent once more (' + tries + ' times in all).'; } });
   $('keepBtn').addEventListener('click', () => { keep = !keep; if (!keep) $('sentSay').textContent = 'Stopped. Sent ' + tries + ' times, no answer.'; tick(); });
   $('auto').checked = params.get('auto') === '1';   // ...checkers.html?side=black&auto=1 opens a board that plays by itself
@@ -1070,7 +1097,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
 
   // For the browser tests: the game, the sounds made, and a way to play sound into this board without a microphone.
   window.__ck = {
-    get pl() { return pl; }, sent,
+    get pl() { return pl; }, get rx() { return rx; }, sent,
     feed: (arr) => (rx ? rx.feed(Float32Array.from(arr)).length : 0),
     tick, get behind() { return ctx ? nextT - ctx.currentTime : 0; }, get rate() { return ctx ? ctx.sampleRate : 0; },
   };
