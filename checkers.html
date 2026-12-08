@@ -59,7 +59,7 @@ meter { width:140px; height:1em; vertical-align:middle; }
 </style>
 </head>
 <body>
-<span id="ver">Checkers <span id="buildNote">3.2</span></span>
+<span id="ver">Checkers <span id="buildNote">3.3</span></span>
 <main>
   <div class="boardwrap">
     <div class="rows" id="rowNums" aria-hidden="true"></div>
@@ -84,7 +84,7 @@ meter { width:140px; height:1em; vertical-align:middle; }
       <p id="heardSay" class="soft" role="status" aria-live="polite"></p>
     </div>
     <div>Pieces left: red <b id="nRed">12</b>, black <b id="nBlack">12</b></div>
-    <div><label>Microphone <meter id="level" min="0" max="1" low="0.15" optimum="0.6" value="0"></meter></label> <span id="micSay" class="soft"></span></div>
+    <div><label>Microphone <meter id="level" min="0" max="1" low="0.15" optimum="0.6" value="0"></meter></label> <span id="micSay" class="soft"></span> <span id="tally" class="soft"></span></div>
     <div><label><input type="checkbox" id="auto"> Autoplay: this board picks its own moves</label></div>
     <div><button id="newBtn" type="button">New game</button> <span class="soft">Press it on both boards.</span></div>
     <p class="soft">A move is four numbers: the square you leave (across, up) and the square you land on (across, up). Each number is a note.
@@ -855,13 +855,16 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   // Red: plain tones. Black: musical notes (no held note). The paired runs of 3 Dec 2026 are why the sets are kept apart.
   const PLAN = { red: 'plain', black: 'musical' };
   const QUIET_S = 2.5;      // an unanswered move is sent again after this much quiet...
+  const GAP_MS = 1100;      // after the other board's notes are heard, this board waits this long before sounding again, so the
+                            // two take turns in each other's gaps instead of sounding together (3.3)
+  const CLEAR_MS = 4000;    // ...and this long once the other board has twice been heard without being understood (see candidate())
   const TRIES = 3;          // ...but it sounds only this many times in all. Then the board is silent until a button is pressed
                             // (Tom, 8 Dec 2026: endless repetition is a no-go; "essential for player sanity").
   const AUTO_S = 1.5;       // autoplay waits this long before it moves, so the move just heard can be seen first
   const params = new URLSearchParams(location.search);
   let side = params.get('side');
   if (side !== 'red' && side !== 'black') side = null;
-  let pl = null, ctx = null, rx = null, nextT = 0, sel = null, last = null, rejected = 0, micOn = false, autoAt = null, tries = 0, keep = false, cand = 0, quietNow = false;
+  let pl = null, ctx = null, rx = null, nextT = 0, sel = null, last = null, rejected = 0, micOn = false, autoAt = null, tries = 0, keep = false, cand = 0, quietNow = false, syncSeen = 0, lastHeardAt = -1e9, wantAnswer = false;
   const sent = [];          // every packet sounded, with its samples: { q, samples } (the browser test carries these across)
 
   // ---- board -------------------------------------------------------------------
@@ -949,7 +952,8 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
       const res = pl.hear(p), m = { fc: p.X, fr: p.Y, tc: p.A, tr: p.L };
       if (res.kind === 'repeat') {
         // They are sending a move I have already answered, so they did not hear my answer: give it once more.
-        if (pl.pending.length && ctx && ctx.currentTime > nextT && pl.resend()) $('sentSay').textContent = 'The other board asked again: your move was sent again.';
+        // (Not at once: they may be sending two moves one after the other. tick() sends it in the next gap.)
+        if (pl.pending.length) wantAnswer = true;
         continue;
       }
       four($('heardFour'), m, res.kind === 'move');
@@ -967,21 +971,22 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     }
     draw();
   }
-  // The other board's notes were heard but could not be taken as a move (a "candidate"). The second time that happens
-  // while my own move is still being repeated, mine stops: the other board is plainly sending, and two boards sounding
-  // at once is what spoils both (Tom, 8 Dec 2026: "so there's almost never endless overlap"). The buttons then offer more.
+  // The other board's notes were heard but could not be taken as a move (a "candidate"). From the second one on, while my
+  // own move is still unanswered, mine keeps quiet until the other board has been silent for CLEAR_MS: the other board is
+  // plainly sending, and two boards sounding at once is what spoils both (Tom, 8 Dec 2026: "so there's almost never endless
+  // overlap"). In 3.2 this used up my three tries instead, which left both boards silent with a move unheard (Tom's stuck
+  // game of 8 Dec, after a double jump); now the tries I have left are sent once the air is clear.
   function candidate(k) {
     cand += k;
-    if (cand < 2 || !pl.pending.length || (tries >= TRIES && !keep)) return;
-    tries = Math.max(tries, TRIES); keep = false;
-    $('sentSay').textContent = 'The other board is sending, so yours has stopped to let it be heard.';
-    $('again').hidden = false;   // (so the "sent N times" line does not replace this one)
+    if (cand >= 2 && pl.pending.length && (tries < TRIES || keep)) $('sentSay').textContent = 'The other board is sending: yours waits for quiet, then goes again.';
   }
 
   function tick() {
     if (!ctx || !pl) return;
     if (rx) {
       if (micOn) $('level').value = Math.min(1, rx.level * 8);
+      if (rx.stats.syncRuns > syncSeen) { syncSeen = rx.stats.syncRuns; lastHeardAt = performance.now(); }   // the other board's notes, understood or not
+      $('tally').textContent = rx.stats.syncRuns ? 'Heard ' + rx.stats.valid + ' clear, ' + rx.stats.rejected + ' unclear.' : '';
       if (rx.stats.rejected > rejected) {   // tones arrived but failed the check: nothing is guessed
         candidate(rx.stats.rejected - rejected);
         rejected = rx.stats.rejected;
@@ -993,7 +998,13 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     if (!mine || !$('auto').checked) autoAt = null;
     else if (autoAt === null) autoAt = performance.now() + AUTO_S * 1000;
     else if (performance.now() >= autoAt) { autoAt = null; const m = K.pickMove(pl.state); if (m) { doMove(m); draw(); } }
-    if (pl.pending.length && ctx.currentTime > nextT + QUIET_S && (keep || tries < TRIES) && pl.resend()) {
+    const airClear = performance.now() - lastHeardAt > (cand >= 2 ? CLEAR_MS : GAP_MS);
+    if (!pl.pending.length) wantAnswer = false;
+    else if (wantAnswer && airClear && ctx.currentTime > nextT) {
+      wantAnswer = false;
+      if (pl.resend()) $('sentSay').textContent = 'The other board asked again: your move was sent again.';
+    }
+    if (pl.pending.length && airClear && ctx.currentTime > nextT + QUIET_S && (keep || tries < TRIES) && pl.resend()) {
       tries++;
       $('sentSay').textContent = keep ? 'Still no answer: sending again until you press Stop.' : 'No answer yet: sent again (' + tries + ' of ' + TRIES + ').';
     }
@@ -1007,7 +1018,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   // ---- start ---------------------------------------------------------------------
   function newGame() {
     pl = K.createPlayer(side, { send: sound });
-    sel = null; last = null; tries = 0; keep = false; cand = 0; $('again').hidden = true;
+    sel = null; last = null; tries = 0; keep = false; cand = 0; wantAnswer = false; $('again').hidden = true;
     four($('sentFour'), null); four($('heardFour'), null); $('sentSay').textContent = ''; $('heardSay').textContent = '';
     draw();
   }
