@@ -59,7 +59,7 @@ meter { width:140px; height:1em; vertical-align:middle; }
 </style>
 </head>
 <body>
-<span id="ver">Checkers <span id="buildNote">3.3</span></span>
+<span id="ver">Checkers <span id="buildNote">4.0</span></span>
 <main>
   <div class="boardwrap">
     <div class="rows" id="rowNums" aria-hidden="true"></div>
@@ -509,6 +509,26 @@ meter { width:140px; height:1em; vertical-align:middle; }
 </script>
 <script>
 /*
+ * checkers_tones.js — one more set of tones, beside the two in codec.js (which is not changed), for the black board.
+ * Loads after codec.js: as a script in the checkers page, or with require() in Node. The chamber page never loads it.
+ *
+ *   high   3200..3740 Hz in 36 Hz steps (the plain set's spacing), SYNC 3900 Hz
+ *
+ * Why (Tom's games of 8 Dec 2026, black on a phone, red on the Mac): black sent in the musical set, where a square's
+ * number 1 to 8 is one of the eight LOWEST notes (216 to 540 Hz). A phone's speaker gives almost nothing down there, and
+ * red's tally read "Heard 16 clear, 41 unclear". Every tone of this set is where small speakers and microphones are
+ * strong. It sits above the plain set (2000..2540, SYNC 2900) and below the plain set's first overtones (4000 up), so
+ * neither set, nor a speaker's distortion of it, lands on the other.
+ */
+(function (root) {
+  const C = root.ChamberCodec || require('./codec.js');
+  C.PLANS.high = { name: 'high', freq: Array.from({ length: 17 }, (_, k) => (k < 16 ? 3200 + 36 * k : 3900)), slotS: C.SLOT_S, gapS: C.GAP_S, drone: 0 };
+  if (typeof module === 'object' && module.exports) module.exports = C;
+})(typeof self !== 'undefined' ? self : globalThis);
+
+</script>
+<script>
+/*
  * receiver.js — sound in, packets out: the receiving end of the round trip.
  * It knows the codec and nothing about the sender or the page, so on a second device it is the
  * whole of the receiving side. No DOM. Loads as a global (ChamberReceiver) in the browser, and as
@@ -852,8 +872,9 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   'use strict';
   const C = ChamberCodec, K = ChamberCheckers, $ = (id) => document.getElementById(id);
   // Each side sends in its own set of tones and listens only for the other's, so a computer never hears itself.
-  // Red: plain tones. Black: musical notes (no held note). The paired runs of 3 Dec 2026 are why the sets are kept apart.
-  const PLAN = { red: 'plain', black: 'musical' };
+  // Red: plain tones. Black: the high set (checkers_tones.js). Until 4.0 black used the musical notes; a phone's speaker
+  // cannot play their low end, which is where the square numbers were. A 4.x board and a 3.x board do not hear each other.
+  const PLAN = { red: 'plain', black: 'high' };
   const QUIET_S = 2.5;      // an unanswered move is sent again after this much quiet...
   const GAP_MS = 1100;      // after the other board's notes are heard, this board waits this long before sounding again, so the
                             // two take turns in each other's gaps instead of sounding together (3.3)
