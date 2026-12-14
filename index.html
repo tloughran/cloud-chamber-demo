@@ -98,6 +98,19 @@ video { display: block; width: 100%; max-width: 720px; height: auto; background:
 .toggles { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; font-size: .92rem; }
 .caption { color: var(--muted); font-size: .92rem; margin: .6em 0 0; }
 .status { font-weight: 600; min-height: 1.5em; }
+/* Counts by kind and the latest tracks (3.2; Christmas Lecture list, area 3: useful outputs for a class). */
+.kinds { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+body[data-view="audience"] .kinds { font-size: 1.6rem; }
+.gallery { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.gallery figure { margin: 0; text-align: center; font-size: .8rem; }
+.gallery img { display: block; width: 96px; height: 96px; border: 1px solid var(--line); border-radius: 4px; }
+/* Hearing state (3.0; Christmas Lecture list, area 4): one word an audience can read across the room. */
+.hear { display: inline-block; padding: .2em .7em; border-radius: 999px; font-weight: 700; border: 2px solid var(--fg); }
+.hear.on { background: #1f7a3a; color: #fff; border-color: #1f7a3a; }
+.hear.tones { background: #b7791f; color: #fff; border-color: #b7791f; }
+.hear.off { background: var(--panel); color: var(--fg); }
+.hear.bad { background: #a12b2b; color: #fff; border-color: #a12b2b; }
+body[data-view="audience"] .hear { font-size: 2.2rem; }
 .stats { font-variant-numeric: tabular-nums; font-size: .95rem; }
 ol.log { max-height: 220px; overflow: auto; padding: 0 8px 0 3em; margin: 0; font-size: .92rem; }
 .logbtn { all: unset; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -168,6 +181,11 @@ details.more[open] summary { margin-right: .4em; }
         <label for="level">Microphone level</label>
         <meter id="level" min="0" max="1" low="0.25" optimum="0.7" value="0"></meter>
         <output id="levelOut" for="level">not listening</output>
+      </div>
+      <div class="ctl listen-only aud">
+        <label for="hearState">Hearing</label>
+        <output id="hearState" class="hear off">not listening</output>
+        <button id="micRestart" type="button" hidden>Restart microphone</button>
       </div>
       <div class="ctl listen-only aud">
         <label for="linkOut">Link, last 10 seconds</label>
@@ -242,6 +260,11 @@ details.more[open] summary { margin-right: .4em; }
         <canvas id="camOverlay" width="960" height="540" aria-hidden="true"></canvas>
       </div>
       <p class="stats" id="camInfo" aria-live="polite">Camera starting…</p>
+      <div id="kindPanel">
+        <p class="kinds" id="kindCounts">No tracks yet.</p>
+        <div class="gallery" id="gallery" aria-label="The latest tracks, as the camera saw them"></div>
+        <button id="saveTracksBtn" type="button">Save tracks (CSV)</button>
+      </div>
       <details id="camSetup">
         <summary>Set up (lid, detection area, tuning)</summary>
       <div class="toggles">
@@ -257,7 +280,7 @@ details.more[open] summary { margin-right: .4em; }
         </div>
         <div class="ctl">
           <label for="minLen">Shortest ray counted (pixels)</label>
-          <input id="minLen" type="range" min="10" max="150" step="5" value="30">
+          <input id="minLen" type="range" min="10" max="150" step="1" value="12">
           <output id="minLenOut" for="minLen"></output>
         </div>
         <button id="tuneReset" type="button">Reset to defaults</button>
@@ -368,12 +391,12 @@ details.more[open] summary { margin-right: .4em; }
         <li>The scale is anchored on A = 432 Hz. That is a choice of tuning, not physics: 432 Hz has no special physical standing against the usual 440 Hz. What makes the notes sound well together is their simple ratios, and those would be the same from any anchor.</li>
         <li>What the choice costs: notes are evenly spaced as ratios, so the low ones are close together in Hz (216 and 243 Hz are 27 Hz apart, against 36 for the plain tones) and harder to tell apart in 80 ms; and small speakers are weak below about 250 Hz. Only one note sounds at a time (no chords): a chord would carry more per tone but each of its notes would be quieter.</li>
         <li>Both at once: the two sets keep to separate ranges, so a track is sent in both at the same moment and costs no extra time. Each tone is then a little quieter (0.8 of its level alone). The receiver always listens for both and counts each separately, so the two can be compared over the same air.</li>
-        <li>A track is eight tones: sync, column, row, direction, length, a sequence number, and two check tones. A packet lasts 0.68 s with its gap.</li>
+        <li>A track is ten tones of 72 ms: sync, column, row, direction, length, kind and width, bend, a sequence number, and two check tones. A packet lasts 0.76 s with its gap.</li>
         <li>The sequence number counts tracks 0 to 15 and starts again, so the receiver can tell when tracks were lost: “at least N missed” (16 lost in a row would look like none).</li>
         <li>The two check tones are a Reed–Solomon check over the five values. A packet with one or two wrong tones is always rejected; with more wrong tones, about 1 in 256 slips through.</li>
         <li>Showers tab: 16 × 16 grid over the chamber square (305 mm), 20 mm length steps. Source tab: 16 × 16 grid over a 200 mm view, 2.5 mm length steps, so the 10 cm lid spans half the view.</li>
         <li>Simulated room: a gentle 3 kHz low-pass for the speaker and microphone (it takes more from the plain tones than from the musical notes), two echoes at 30 ms and 70 ms, and crowd-like noise (1.5 kHz low-pass) at the chosen level.</li>
-        <li>Decoding runs while the sound is heard: a Goertzel tone detector every 10 ms finds sync runs, reads the next seven tones, and keeps a packet only if both checks agree. There is one such detector for each set of tones, on the same sound; a tone counts only if it holds a fair share of everything heard in that moment, so neither set is taken for the other.</li>
+        <li>Decoding runs while the sound is heard: a Goertzel tone detector every 10 ms finds sync runs, reads the next nine tones, and keeps a packet only if both checks agree. There is one such detector for each set of tones, on the same sound; a tone counts only if it holds a fair share of everything heard in that moment, so neither set is taken for the other.</li>
       </ul>
     </details>
     <details id="setupGuide">
@@ -403,7 +426,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 2.10 (4 December 2026), tone sets 2: plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz.
+  <p class="caption" id="buildNote">Version 3.2 (14 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -466,7 +489,19 @@ details.more[open] summary { margin-right: .4em; }
   // 27 Hz apart against the plain plan's 36. The held note is the bottom A, the same pitch as value 0.
   const PENTATONIC = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3];
   const MUSICAL = { name: 'musical', freq: Array.from({ length: 17 }, (_, k) => 216 * Math.pow(2, Math.floor(k / 5)) * PENTATONIC[k % 5]), slotS: SLOT_S, gapS: GAP_S, drone: 216 };
+  // Packet v3 (chamber page 3.0, 14 Dec): two more data tones, K (kind and width class) and B (bend), so the receiver can
+  // redraw a track as it looked. Position precision kept (Tom); tones 72 ms instead of 80, so a packet is 10 x 72 + 40 =
+  // 760 ms instead of 680. Same pitches as v2, but a v2 listener cannot read a v3 packet (or the reverse).
+  const V2_FIELDS = ['X', 'Y', 'A', 'L', 'S'], V3_FIELDS = ['X', 'Y', 'A', 'L', 'K', 'B', 'S'];
+  const SLOT3_S = 0.072;
+  // PLANS stays v2 (checkers uses it); the chamber page from 3.0 uses PLANS3, same names and pitches, v3 packets.
+  const PLAIN3 = Object.assign({}, PLAIN, { slotS: SLOT3_S, fields: V3_FIELDS });
+  const MUSICAL3 = Object.assign({}, MUSICAL, { slotS: SLOT3_S, fields: V3_FIELDS });
   const PLANS = { plain: PLAIN, musical: MUSICAL };
+  const PLANS3 = { plain: PLAIN3, musical: MUSICAL3 };
+  const fieldsOf = (plan) => (plan && plan.fields) || V2_FIELDS;
+  const slotsOf = (plan) => fieldsOf(plan).length + 3;   // SYNC, the fields, two checks
+  const packetS = (plan) => slotsOf(plan) * (plan || PLAIN).slotS + (plan || PLAIN).gapS;
   const SYMBOL_FREQ = PLAIN.freq;
   const TONE_AMP = 0.5;            // peak of one tone
   const DRONE_AMP = 0.05;          // peak of the held note: 20 dB under a tone
@@ -490,7 +525,23 @@ details.more[open] summary { margin-right: .4em; }
     const th = ((track.angle % TAU) + TAU) % TAU;
     const A = Math.floor(th / (TAU / GRID)) % GRID;
     const L = Math.min(GRID - 1, Math.floor(track.lengthMm / p.mmPerStep));
-    return { X, Y, A, L };
+    return Object.assign({ X, Y, A, L }, quantizeShape(track));
+  }
+
+  // Kind and shape (v3). K = kind * 4 + width class; B = bend class, sag / length in steps of 0.025, 8 = straight.
+  const KINDS = ['muon', 'electron', 'alpha', 'other'];   // 'other': fog, unsure or not measured
+  const WIDTH_EDGES_MM = [1.0, 1.4, 2.0], WIDTH_MID_MM = [0.8, 1.2, 1.7, 2.4];
+  const BEND_STEP = 0.025;
+  function quantizeShape(track) {
+    const kk = track.kind && KINDS.indexOf(track.kind) >= 0 ? KINDS.indexOf(track.kind) : 3;
+    const wc = track.widthMm == null ? 1 : WIDTH_EDGES_MM.filter((e) => track.widthMm >= e).length;
+    const ratio = track.sagMm == null || !(track.lengthMm > 0) ? 0 : track.sagMm / track.lengthMm;
+    const B = Math.min(GRID - 1, Math.max(0, Math.round(ratio / BEND_STEP) + 8));
+    return { K: kk * 4 + wc, B };
+  }
+  function shapeOf(q) {
+    if (q.K == null) return { kind: null, widthMm: null, bend: 0 };
+    return { kind: KINDS[q.K >> 2], widthMm: WIDTH_MID_MM[q.K & 3], bend: ((q.B == null ? 8 : q.B) - 8) * BEND_STEP };
   }
 
   // ---- The two check tones --------------------------------------------------
@@ -503,7 +554,7 @@ details.more[open] summary { margin-right: .4em; }
   // every slot, as a hum or a whistle would give) can never pass as a packet. test.js checks it.
   const CHECK_MASK = [5, 10];
 
-  // The two sums the checks are chosen to make zero, over seven values v[0..6]:
+  // The two sums the checks are chosen to make zero, over the data values then the two checks:
   // the plain sum, and the sum weighted by position (2^i in GF(16)).
   function syndromes(v) {
     let s0 = 0, s1 = 0;
@@ -511,25 +562,30 @@ details.more[open] summary { margin-right: .4em; }
     return [s0, s1];
   }
 
-  // q: { X, Y, A, L, S }. Returns the two check values as sent.
-  function checkSymbols(q) {
-    const [p, r] = syndromes([q.X, q.Y, q.A, q.L, q.S || 0]);
-    const c2 = gfDiv(r ^ gfMul(GF_EXP[5], p), GF_EXP[5] ^ GF_EXP[6]);
+  // q: { X, Y, A, L, S } (v2) or with K, B too (v3). Returns the two check values as sent. With k data values the checks
+  // sit at positions k and k + 1 (k = 5 in v2, 7 in v3).
+  const dataOf = (q, plan) => fieldsOf(plan).map((f) => q[f] || 0);
+  function checkSymbols(q, plan) {
+    const d = dataOf(q, plan), k = d.length;
+    const [p, r] = syndromes(d);
+    const c2 = gfDiv(r ^ gfMul(GF_EXP[k], p), GF_EXP[k] ^ GF_EXP[k + 1]);
     return [p ^ c2 ^ CHECK_MASK[0], c2 ^ CHECK_MASK[1]];
   }
 
   // vals: the seven tones after SYNC, as heard. True only if every one is a data tone and both checks agree.
-  function packetValid(vals) {
-    if (vals.length !== PACKET_SLOTS - 1) return false;
+  function packetValid(vals, plan) {
+    const n = slotsOf(plan) - 1;
+    if (vals.length !== n) return false;
     for (const v of vals) if (!(v >= 0 && v < GRID)) return false;
-    const [s0, s1] = syndromes([vals[0], vals[1], vals[2], vals[3], vals[4], vals[5] ^ CHECK_MASK[0], vals[6] ^ CHECK_MASK[1]]);
+    const u = vals.slice(); u[n - 2] ^= CHECK_MASK[0]; u[n - 1] ^= CHECK_MASK[1];
+    const [s0, s1] = syndromes(u);
     return s0 === 0 && s1 === 0;
   }
 
   // How many packets were lost, at least, between sequence numbers `prev` and `cur` (consecutive = 0).
   function seqGap(prev, cur) { return (((cur - prev - 1) % GRID) + GRID) % GRID; }
 
-  function packetSymbols(q) { return [SYNC, q.X, q.Y, q.A, q.L, q.S || 0].concat(checkSymbols(q)); }
+  function packetSymbols(q, plan) { return [SYNC].concat(dataOf(q, plan), checkSymbols(q, plan)); }
 
   function slotSamples(sym, sr, plan) {
     const n = Math.round(plan.slotS * sr);
@@ -549,7 +605,7 @@ details.more[open] summary { margin-right: .4em; }
     plan = plan || PLAIN;
     const slot = Math.round(plan.slotS * sr);
     const gap = Math.round(plan.gapS * sr);
-    const syms = packetSymbols(q);
+    const syms = packetSymbols(q, plan);
     const out = new Float32Array(syms.length * slot + gap);
     syms.forEach((s, i) => out.set(slotSamples(s, sr, plan), i * slot));
     return out;
@@ -691,7 +747,7 @@ details.more[open] summary { margin-right: .4em; }
     // still has complete detection windows around its sync tone.
     const pad = Math.round(plan.slotS * sr);
     const minRun = Math.max(3, Math.ceil((W / 2) / hop));
-    const span = PACKET_SLOTS * W;
+    const NS = slotsOf(plan), F = fieldsOf(plan), span = NS * W;
     const stats = { syncRuns: 0, valid: 0, rejected: 0, missed: 0 };
     // Packets that failed the check, kept only to be studied afterwards (the run's CSV lists them): the seven tones as
     // heard and where the packet began. They are never decoded, drawn or counted as tracks.
@@ -734,15 +790,16 @@ details.more[open] summary { margin-right: .4em; }
         if (run < minRun) { h = e; continue; }
         // Sync windows are centred on the true slot start, so the run centre gives it.
         const s = Math.round((h + (run - 1) / 2) * hop);
-        if (Math.round((s + (PACKET_SLOTS - 1) * W) / hop) >= end && !final) break;   // data tones not all heard
+        if (Math.round((s + (NS - 1) * W) / hop) >= end && !final) break;   // data tones not all heard
         stats.syncRuns++;
         const vals = [];
-        for (let i = 1; i < PACKET_SLOTS; i++) vals.push(at(Math.round((s + i * W) / hop)));
-        if (packetValid(vals)) {
-          const [X, Y, A, L, S] = vals;
+        for (let i = 1; i < NS; i++) vals.push(at(Math.round((s + i * W) / hop)));
+        if (packetValid(vals, plan)) {
+          const pk = {}; F.forEach((f, i) => { pk[f] = vals[i]; });
+          const S = pk.S;
           const missed = lastSeq < 0 ? 0 : seqGap(lastSeq, S);
           lastSeq = S;
-          out.push({ X, Y, A, L, S, missed, at: s - pad });
+          out.push(Object.assign(pk, { missed, at: s - pad }));
           stats.valid++;
           stats.missed += missed;
         } else {
@@ -802,12 +859,12 @@ details.more[open] summary { margin-right: .4em; }
     const cx = (p.X + 0.5) / GRID, cy = (p.Y + 0.5) / GRID;
     const ang = (p.A + 0.5) * (2 * Math.PI / GRID);
     const len = ((p.L + 0.5) * pr.mmPerStep) / pr.fovMm;
-    return { x0: cx, y0: cy, x1: cx + len * Math.cos(ang), y1: cy + len * Math.sin(ang) };
+    return Object.assign({ x0: cx, y0: cy, x1: cx + len * Math.cos(ang), y1: cy + len * Math.sin(ang), lenUnit: len }, shapeOf(p));
   }
 
   return {
     GRID, SYNC, SLOT_S, GAP_S, PACKET_SLOTS, SHOWER_PROFILE, SOURCE_PROFILE, LID_RADIUS_MM, SYMBOL_FREQ, sourceTrack,
-    PLANS, TONE_AMP, DRONE_AMP, mix, addDrone,
+    PLANS, TONE_AMP, DRONE_AMP, mix, addDrone, PLANS3, KINDS, BEND_STEP, quantizeShape, shapeOf, slotsOf, packetS,
     mulberry32, quantize, checkSymbols, packetValid, seqGap, packetSymbols, encodePacket, encodeTracks,
     channel, symbolTrack, createDecoder, decodeStream, packetToSegment,
   };
@@ -835,8 +892,10 @@ details.more[open] summary { margin-right: .4em; }
  * per plan on the same samples. It does not need to know which the sender uses; a plan nobody sends in stays at 0.
  * A track sent in two plans arrives as two packets with the same values and sequence number.
  *   rx.heard               samples heard so far
+ *   rx.alive               samples heard in pieces that were not pure silence: a live microphone keeps this growing
  *   rx.level               while listening: loudness (RMS, 0 to 1) of the latest piece from the microphone
  *   await rx.listen(ctx)   hear the microphone, through the audio context ctx, until rx.close()
+ *   await rx.relisten(ctx) a new microphone input in place of one that has stopped; decoders, packets and counts carry on
  *   rx.t0                  while listening: the time on ctx's clock of the first sample heard
  *   rx.capture             how the microphone is read: 'worklet', or 'script' (the older fallback)
  *
@@ -892,12 +951,13 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
 
   function create(sampleRate, opts) {
     const onPackets = (opts && opts.onPackets) || null;
-    const names = (opts && opts.plans) || Object.keys(C.PLANS);
-    const decs = names.map((name) => ({ name, dec: C.createDecoder(sampleRate, C.PLANS[name]) }));
+    const set = (opts && opts.planSet) || C.PLANS;   // C.PLANS3 for v3 packets (chamber page 3.0)
+    const names = (opts && opts.plans) || Object.keys(set);
+    const decs = names.map((name) => ({ name, dec: C.createDecoder(sampleRate, set[name]) }));
     const stats = { syncRuns: 0, valid: 0, rejected: 0, missed: 0 };
     const by = {};
     for (const d of decs) { by[d.name] = { packets: [], levels: [], stats: d.dec.stats, rejects: d.dec.rejects }; d.nRej = 0; }
-    const rx = { packets: [], stats, by, heard: 0, level: 0, t0: null, capture: null, mic: null, feed, listen, close };
+    const rx = { packets: [], stats, by, heard: 0, level: 0, alive: 0, t0: null, capture: null, mic: null, feed, listen, relisten, close };
     let stream = null, nodes = [], closed = false;
 
     function feed(samples) {
@@ -922,6 +982,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
       if (rx.t0 === null) rx.t0 = time;
       let sq = 0; for (let i = 0; i < samples.length; i++) sq += samples[i] * samples[i];
       rx.level = samples.length ? Math.sqrt(sq / samples.length) : 0;
+      if (sq > 0) rx.alive += samples.length;   // samples heard in pieces that were not pure silence (for a microphone watchdog)
       feed(samples);
     }
 
@@ -957,8 +1018,14 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
       nodes = [src, tap, mute];
     }
 
+    // Microphone stopped (a phone after a call, a lock or another app): drop the old input and open a new one.
+    async function relisten(ctx) { stopInput(); await listen(ctx); }
+
     function close() {
       closed = true;
+      stopInput();
+    }
+    function stopInput() {
       for (const n of nodes) { try { n.disconnect(); } catch (e) { /* already disconnected */ } }
       const tap = nodes[1];
       if (tap && tap.port) tap.port.postMessage('stop');
@@ -982,7 +1049,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
  * whole of the sending side. No DOM. Loads as a global (ChamberSender) in the browser, and as a
  * CommonJS module in Node for testing (with a stand-in for the audio context).
  *
- *   const tx = ChamberSender.create(ctx, { profile, through, onSent, plans, drone });
+ *   const tx = ChamberSender.create(ctx, { profile, through, onSent, plans, drone, planSet });
  *   tx.send(track, shower)      number the track, turn it into sound and queue the sound after whatever
  *                               is still playing; returns its record
  *                               { id, raw, q, shower, vt, when, at, off, plans }
@@ -1020,6 +1087,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
   const BOTH_GAIN = 0.8;    // two plans at once: each tone at 0.8 of its level alone, so the sum (with the held note) stays under full scale
 
   function create(ctx, opts) {
+    const SET = (opts && opts.planSet) || C.PLANS;   // C.PLANS3 for v3 packets (chamber page 3.0)
     opts = opts || {};
     const sr = ctx.sampleRate;
     const t0 = ctx.currentTime;
@@ -1036,7 +1104,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     let osc = null, oscGain = null;
 
     // The held note is its own oscillator, not part of each track's sound, so it holds between tracks.
-    function droneFor() { return tx.plans.map((n) => C.PLANS[n]).find((p) => p.drone) || null; }
+    function droneFor() { return tx.plans.map((n) => SET[n]).find((p) => p.drone) || null; }
     function tuneDrone() {
       const plan = tx.drone ? droneFor() : null;
       tx.droning = !!plan;
@@ -1063,7 +1131,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
       const id = tx.sent.length + 1;
       const plans = tx.plans.slice();
       // One sound per plan, all for the same values and the same sequence number (the track count, wrapping at 16).
-      const parts = plans.map((n) => C.encodeTracks([tr], sr, tx.profile, id - 1, C.PLANS[n]));
+      const parts = plans.map((n) => C.encodeTracks([tr], sr, tx.profile, id - 1, SET[n]));
       const samples = parts.length === 1 ? parts[0].samples : C.mix(parts.map((p) => p.samples), BOTH_GAIN);
       const quantized = parts[0].quantized;
       const t = { id, raw: tr, q: quantized[0], shower: !!shower, vt: tr.vt, plans };
@@ -1082,7 +1150,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
       nextT = when + out.length / sr;
       t.when = when; t.at = when - t0;
       t.off = tx.samples; tx.samples += out.length;
-      for (const ch of plans) C.packetSymbols(t.q).forEach((sym, i) => tx.symEvents.push({ t: t.at + i * C.PLANS[ch].slotS, sym, ch }));
+      for (const ch of plans) C.packetSymbols(t.q, SET[ch]).forEach((sym, i) => tx.symEvents.push({ t: t.at + i * SET[ch].slotS, sym, ch }));
 
       if (opts.onSent) opts.onSent(t, out);
       return t;
@@ -1308,9 +1376,26 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   // persist for 0.2 s. Tuned on one 92 s screen recording; about 7 in 10 sampled detections were
   // real tracks by eye, before the glare and border masks were added.
   const CP = {
-    BLUR: 1.0, K_SIG: 3.5, AMIN: 25, EXT_MIN: 30, LINE: 3.0, PERSIST_S: 0.2, TAU_S: 1.3,
-    GLARE: 200, BORDER: 16, JUMP: 12, WARM_S: 1.0, BUSY: 0.05, WIDTH_MAX: 6,
+    BLUR: 1.0, K_SIG: 3.5, AMIN: 15, EXT_MIN: 12, LINE: 3.0, PERSIST_S: 0.2, TAU_S: 1.3,
+    GLARE: 200, BORDER: 16, JUMP: 12, WARM_S: 1.0, BUSY: 0.05, WIDTH_MAX: 9, CLOSE: 1,
   };
+
+  // Particle kind from a track's shape (Tom, 13 Dec): thin and long and smooth = muon; thin and short, or wandering = electron
+  // (a low-energy electron bounces about or makes a short dive); wide and short = alpha; wider still, or a long wide smear = fog
+  // (its own class so fog does not turn into alphas). Plain rules in millimetres (Tom, 14 Dec), applied in chamberToTrack, which
+  // knows the scale (the lid, or frame height = 170 mm). e: detector event in px; mmPerPx: the scale.
+  // Measured width reads about 2 px above the drawn width (closing step), so widths here include that.
+  const KIND = { ALPHA_W: 1.6, FOG_W: 2.8, ALPHA_LEN: 28, MU_LEN: 19, E_WIG: 0.6 };
+  function classifyChamber(e, mmPerPx) {
+    if (e.w == null) return 'unsure';
+    const w = e.w * mmPerPx, len = e.ext * mmPerPx, wig = e.wig * mmPerPx;
+    if (w > KIND.FOG_W) return 'fog';
+    // Wander first: a zigzag's legs add area, so area/length reads it wide; an alpha or a fog puff has a smooth centre line.
+    if (wig >= KIND.E_WIG) return 'electron';
+    if (w >= KIND.ALPHA_W) return len > KIND.ALPHA_LEN ? 'fog' : 'alpha';
+    if (len < KIND.MU_LEN) return 'electron';
+    return 'muon';
+  }
 
   function makeChamberDetector() {
     let W = 0, H = 0, bg, noise, g, d, mask, lab, prevLab, stack, prevComps = [], nextId = 1, dil, glare, glareT, on, dl, warmT = 0, lastT = null, nFrames = 0, roi = null;
@@ -1360,6 +1445,36 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       }
       return out;
     }
+    // Shape of one kept blob, measured in its own frame: p runs along the main axis from end 0 to end 1, q across it
+    // (positive towards (-uy, ux)). Used to tell particle kinds apart and to draw a track as it looked; nothing is filtered on it.
+    //   w     mean width, px (area / length): alphas are wide, muons and electrons thin
+    //   sag   how far the middle bows off the straight line between the ends, px, signed along q
+    //   wig   RMS wander of the centre line about that smooth arc, px: near 0 for a clean arc, large for a kinked electron trail
+    //   bMean, bPeak   brightness above the background, grey levels
+    // The centre line is the mean q in slices about 4 px long; a parabola q = c0 + c1 s + c2 s^2 is fitted to it with
+    // s = -1 at end 0 and +1 at end 1, so the bow at the middle relative to the ends is -c2.
+    function shape(pts, mx, my, ux, uy, pmin, ext) {
+      const nb = Math.max(3, Math.round(ext / 4)), cnt = new Float64Array(nb), sq = new Float64Array(nb);
+      let bSum = 0, bPeak = 0;
+      for (const i of pts) {
+        const dx = (i % W) - mx, dy = ((i / W) | 0) - my, k = Math.min(nb - 1, Math.floor((((dx * ux + dy * uy) - pmin) / ext) * nb));
+        cnt[k]++; sq[k] += dy * ux - dx * uy;
+        const v = d[i]; bSum += v; if (v > bPeak) bPeak = v;
+      }
+      let m = 0, S1 = 0, S2 = 0, S3 = 0, S4 = 0, T0 = 0, T1 = 0, T2 = 0;
+      for (let k = 0; k < nb; k++) { if (!cnt[k]) continue; const sv = ((k + 0.5) / nb) * 2 - 1, q = sq[k] / cnt[k], s2 = sv * sv;
+        m++; S1 += sv; S2 += s2; S3 += s2 * sv; S4 += s2 * s2; T0 += q; T1 += sv * q; T2 += s2 * q; }
+      const out = { w: pts.length / ext, sag: 0, wig: 0, bMean: bSum / pts.length, bPeak };
+      const det = m * (S2 * S4 - S3 * S3) - S1 * (S1 * S4 - S3 * S2) + S2 * (S1 * S3 - S2 * S2);
+      if (m < 3 || Math.abs(det) < 1e-9) return out;
+      const c0 = (T0 * (S2 * S4 - S3 * S3) - S1 * (T1 * S4 - S3 * T2) + S2 * (T1 * S3 - S2 * T2)) / det;
+      const c1 = (m * (T1 * S4 - T2 * S3) - T0 * (S1 * S4 - S3 * S2) + S2 * (S1 * T2 - S2 * T1)) / det;
+      const c2 = (m * (S2 * T2 - S3 * T1) - S1 * (S1 * T2 - S2 * T1) + T0 * (S1 * S3 - S2 * S2)) / det;
+      let rs = 0;
+      for (let k = 0; k < nb; k++) { if (!cnt[k]) continue; const sv = ((k + 0.5) / nb) * 2 - 1, r = sq[k] / cnt[k] - (c0 + c1 * sv + c2 * sv * sv); rs += r * r; }
+      out.sag = -c2; out.wig = Math.sqrt(rs / m);
+      return out;
+    }
     // gray: Float32Array (w*h). fps: nominal frame rate, used only when tSec is not given. tSec: frame time in seconds
     // (pass the real clock: a browser drops frames unevenly, and every time rule here is measured in seconds, not frames).
     // Returns {events, reset, dets}.
@@ -1407,12 +1522,17 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       }
       // Close (dilate then erode) to join a track's broken pieces. dil (the dilated mask) also marks what the background must not learn.
       // The mask is sparse, so dilate and erode only around set pixels (the border keeps neighbours inside the frame).
+      // CP.CLOSE is the radius (a square of side 2 CLOSE + 1): 1 joins gaps of up to 2 px; more joins a beaded track's droplets.
+      const CR = CP.CLOSE;
       dil.fill(0); let nD = 0;
       for (let k = 0; k < nOn; k++) { const i = on[k];
-        for (let dy = -W; dy <= W; dy += W) for (let dx = -1; dx <= 1; dx++) { const j = i + dy + dx; if (!dil[j]) { dil[j] = 1; dl[nD++] = j; } } }
+        for (let dy = -CR * W; dy <= CR * W; dy += W) for (let dx = -CR; dx <= CR; dx++) { const j = i + dy + dx; if (!dil[j]) { dil[j] = 1; dl[nD++] = j; } } }
       mask.fill(0);
-      for (let k = 0; k < nD; k++) { const i = dl[k];
+      if (CR === 1) for (let k = 0; k < nD; k++) { const i = dl[k];
         mask[i] = dil[i - W - 1] & dil[i - W] & dil[i - W + 1] & dil[i - 1] & dil[i + 1] & dil[i + W - 1] & dil[i + W] & dil[i + W + 1]; }
+      else for (let k = 0; k < nD; k++) { const i = dl[k]; let all = 1;
+        for (let dy = -CR * W; dy <= CR * W && all; dy += W) for (let dx = -CR; dx <= CR; dx++) if (!dil[i + dy + dx]) { all = 0; break; }
+        mask[i] = all; }
       // Connected components with their pixel moments and extent along the main axis.
       lab.fill(0);
       const comps = []; let next = 0;
@@ -1449,14 +1569,15 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
             if (q) { const pc = prevComps.find((c) => c.lab === q); if (pc) { id = pc.id; t0 = pc.t0; sent = pc.sent; break search; } }
           }
         }
-        comps.push({ lab: next, id: id || nextId++, t0, sent, a, ext, x0: mx + ux * pmin, y0: my + uy * pmin, x1: mx + ux * pmax, y1: my + uy * pmax, cx: mx, cy: my });
+        const sh = shape(pts, mx, my, ux, uy, pmin, ext);
+        comps.push({ lab: next, id: id || nextId++, t0, sent, a, ext, w: sh.w, sag: sh.sag, wig: sh.wig, bMean: sh.bMean, bPeak: sh.bPeak, x0: mx + ux * pmin, y0: my + uy * pmin, x1: mx + ux * pmax, y1: my + uy * pmax, cx: mx, cy: my });
       }
       // Rejected blobs were marked -1 so the scan does not flood-fill them again from each of their pixels; clear them now.
       for (let i = 0; i < n; i++) if (lab[i] < 0) lab[i] = 0;
       // A blob becomes an event once, when it has been seen for PERSIST_S seconds.
       const due = comps.filter((c) => !c.sent && t - c.t0 >= CP.PERSIST_S);
       for (const c of due) c.sent = true;
-      const events = due.map((c) => ({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ext: c.ext, a: c.a, cx: c.cx, cy: c.cy }));
+      const events = due.map((c) => ({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ext: c.ext, a: c.a, cx: c.cx, cy: c.cy, w: c.w, sag: c.sag, wig: c.wig, bMean: c.bMean, bPeak: c.bPeak }));
       // This frame's kept blobs, for overlap linking on the next frame.
       prevLab.set(lab); prevComps = comps;
       // Background and noise follow slowly, but not under the blobs being kept (so a track does not fade into the background).
@@ -1473,19 +1594,25 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
 
   // A chamber event to the page's track format. lid: {cx, cy, r} px, 10 cm across (the scale).
   // Start = the end nearer the lid's centre; angle points from start to the far end.
+  // Shape goes along in millimetres when the event has it: widthMm, sagMm (signed: + bows to the right of start -> end
+  // as seen on screen, so it changes sign with the choice of start), wiggleMm; brightness as measured.
   function chamberToTrack(e, lid) {
     const mmPerPx = 50 / lid.r, fov = 170;
     const d0 = Math.hypot(e.x0 - lid.cx, e.y0 - lid.cy), d1 = Math.hypot(e.x1 - lid.cx, e.y1 - lid.cy);
     const [sx, sy, ex, ey] = d0 <= d1 ? [e.x0, e.y0, e.x1, e.y1] : [e.x1, e.y1, e.x0, e.y0];
     const gapMm = (Math.min(d0, d1) - lid.r) * mmPerPx;
+    const mm = (v) => (v == null ? null : v * mmPerPx);
     return {
       x: 0.5 + ((sx - lid.cx) * mmPerPx) / fov, y: 0.5 + ((sy - lid.cy) * mmPerPx) / fov,
       angle: Math.atan2(ey - sy, ex - sx), lengthMm: e.ext * mmPerPx,
       cls: gapMm < 25 ? 'source' : 'shower',
+      widthMm: mm(e.w), sagMm: e.sag == null ? null : (d0 <= d1 ? 1 : -1) * e.sag * mmPerPx, wiggleMm: mm(e.wig),
+      bMean: e.bMean == null ? null : e.bMean, bPeak: e.bPeak == null ? null : e.bPeak,
+      kind: classifyChamber(e, mmPerPx),
     };
   }
 
-  return { P, gaussKernel, gaussianBlur, fastBlur, detect, makeLinker, toTrack, CP, makeChamberDetector, chamberToTrack };
+  return { P, gaussKernel, gaussianBlur, fastBlur, detect, makeLinker, toTrack, CP, KIND, classifyChamber, makeChamberDetector, chamberToTrack };
 });
 
 </script>
@@ -1497,7 +1624,10 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   const S = window.ChamberSender;
   const $ = (id) => document.getElementById(id);
   const WINDOW_S = 30;
-  const PACKET_S = C.PACKET_SLOTS * C.SLOT_S + C.GAP_S;   // 0.68 s of sound per track
+  // From 3.0 the page sends and hears packet v3 (codec.js PLANS3): kind, width class and bend ride with each track.
+  // Ten tones of 72 ms, 0.76 s of sound per track. A 2.x page cannot read it, nor this page a 2.x one.
+  const PL = C.PLANS3, SLOTS = C.slotsOf(PL.plain), SLOT_S = PL.plain.slotS;
+  const PACKET_S = C.packetS(PL.plain);
 
   const state = {
     mode: 'showers',
@@ -1561,7 +1691,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   };
   const shownN = () => (state.head === null ? state.truth.length : state.head);
   // Tone plans (codec.js, PLANS). The sender uses the ones the Sound chooser names; the receiver listens for all.
-  const CH_NAMES = Object.keys(C.PLANS);
+  const CH_NAMES = Object.keys(PL);
   const CH_LABEL = { plain: 'Plain', musical: 'Musical' };
   const CH_COLOR = { plain: '--rec', musical: '--mus' };
   const soundPlans = () => ({ plain: ['plain'], musical: ['musical'], both: ['plain', 'musical'] }[$('tones').value]);
@@ -1571,8 +1701,12 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   const clamp01 = (v) => Math.min(0.999, Math.max(0, v));
   const rnd = () => Math.random();
 
+  // From 3.0 a simulated track has a kind and a shape (Christmas Lecture list, area 2): short ones are electrons that curl,
+  // long ones muons that barely bend. The source tab's tracks (the lid's alpha model) are alphas: wide and straight.
   function makeTrack() {
-    return { x: rnd(), y: rnd(), angle: rnd() * 2 * Math.PI, lengthMm: Math.min(300, -80 * Math.log(1 - rnd())) };
+    const lengthMm = Math.min(300, -80 * Math.log(1 - rnd())), el = lengthMm < 40;
+    return { x: rnd(), y: rnd(), angle: rnd() * 2 * Math.PI, lengthMm,
+      kind: el ? 'electron' : 'muon', widthMm: 0.8, sagMm: (rnd() - 0.5) * (el ? 0.35 : 0.04) * lengthMm };
   }
 
   function setStatus(msg) { $('status').textContent = msg; }
@@ -1606,6 +1740,22 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   const PICK = '#ffd400';   // the same yellow as the ring on the video
   function picked() { return state.pick !== null && state.head === state.pick ? state.truth[state.pick - 1] || null : null; }
   // Yellow with a dark edge, so it shows on the light and the dark theme alike.
+  // A track drawn as it looked in the chamber (3.0; Christmas Lecture list, area 2), from a packetToSegment result: bowed by
+  // its bend (sag / length; + bows towards (-dy, dx) of start -> end, as the detector measures it), and by kind: a muon a
+  // thin line, an electron a dotted trail, an alpha a thick short stub, anything else as before. base: the usual line width.
+  // Colour and any channel dash are the caller's; an electron's dots replace the dash.
+  function strokeTrack(ctx, W, s, base) {
+    const x0 = s.x0 * W, y0 = s.y0 * W, x1 = s.x1 * W, y1 = s.y1 * W, dx = x1 - x0, dy = y1 - y0;
+    const L = Math.hypot(dx, dy) || 1, off = 2 * (s.bend || 0) * L;   // a quadratic's middle sits at half its control offset
+    const cx = (x0 + x1) / 2 - (dy / L) * off, cy = (y0 + y1) / 2 + (dx / L) * off;
+    const wScale = s.widthMm ? Math.min(3, Math.max(0.6, s.widthMm / 1.2)) : 1;
+    const dash = ctx.getLineDash(), cap = ctx.lineCap;
+    ctx.lineWidth = base * wScale * (s.kind === 'alpha' ? 2 : 1);
+    if (s.kind === 'electron') { ctx.setLineDash([0.5, Math.max(3, ctx.lineWidth * 1.8)]); ctx.lineCap = 'round'; }
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(cx, cy, x1, y1); ctx.stroke();
+    ctx.setLineDash(dash); ctx.lineCap = cap;
+  }
+
   function drawPickLine(ctx, W, s) {
     ctx.lineCap = 'round';
     for (const [color, width] of [[cssVar('--fg'), 10], [PICK, 6]]) {
@@ -1661,11 +1811,8 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     ctx.setLineDash([]);
     const pk = picked();
     if (pk) drawPickLine(ctx, W, C.packetToSegment(pk.q, PROFILE));   // under the teal, so the picked track reads as teal inside yellow
-    ctx.strokeStyle = cssVar('--track'); ctx.lineWidth = 2.5;
-    for (const t of shown) {
-      const s = C.packetToSegment(t.q, PROFILE);
-      ctx.beginPath(); ctx.moveTo(s.x0 * W, s.y0 * W); ctx.lineTo(s.x1 * W, s.y1 * W); ctx.stroke();
-    }
+    ctx.strokeStyle = cssVar('--track');
+    for (const t of shown) strokeTrack(ctx, W, C.packetToSegment(t.q, PROFILE), 2.5);
     $('chamber').setAttribute('aria-label', `Chamber view. ${shown.length} tracks so far.` + (pk ? ` Track ${pk.id} is marked in yellow.` : ''));
   }
 
@@ -1706,7 +1853,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = cssVar('--muted');
     ctx.strokeStyle = cssVar('--line');
     for (const ch of bands) {
-      const f = C.PLANS[ch].freq, hz = (v) => `${Math.round(v)} Hz`;
+      const f = PL[ch].freq, hz = (v) => `${Math.round(v)} Hz`;
       ctx.fillText(`${CH_LABEL[ch]}: sync ${hz(f[C.SYNC])}, then ${hz(f[15])} (top row) down to ${hz(f[0])}`, 2, bandTop(ch) - 4);
       ctx.globalAlpha = 0.4;
       for (let r = 0; r < rows; r++) { const y = bandTop(ch) + (r / (rows - 1)) * bandH; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
@@ -1714,8 +1861,8 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     }
     const rp = rxPicked();
     const pk = rp ? { at: rp.at / state.ctx.sampleRate } : picked();
-    if (pk && pk.at + PACKET_S > tStart && pk.at < tEnd) {   // the picked track's eight tones: a yellow band behind them
-      const x0 = x(pk.at) - 3, w = (C.PACKET_SLOTS * C.SLOT_S / WINDOW_S) * W + 6;
+    if (pk && pk.at + PACKET_S > tStart && pk.at < tEnd) {   // the picked track's ten tones: a yellow band behind them
+      const x0 = x(pk.at) - 3, w = (SLOTS * SLOT_S / WINDOW_S) * W + 6;
       ctx.fillStyle = PICK; ctx.globalAlpha = 0.45; ctx.fillRect(x0, 0, w, W); ctx.globalAlpha = 1;
       ctx.strokeStyle = cssVar('--fg'); ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, 0.5, w - 1, W - 1);
     }
@@ -1724,7 +1871,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       if (e.t < tStart || e.t > tEnd) continue;
       if (review && e.t >= now) continue;
       if (!bands.includes(e.ch)) continue;   // the Sound chooser was changed during the run
-      ctx.fillRect(x(e.t), rowY(e.sym, e.ch) - barH / 2, Math.max(3, (C.SLOT_S / WINDOW_S) * W), barH);
+      ctx.fillRect(x(e.t), rowY(e.sym, e.ch) - barH / 2, Math.max(3, (SLOT_S / WINDOW_S) * W), barH);
     }
     if (recv) {   // missed tracks: a shaded gap across that set's band, with the least number lost in it
       ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center';
@@ -1742,7 +1889,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
         const t0 = ps[i].at / sr, ch = ps[i].ch;
         if (t0 + PACKET_S < tStart) break;
         ctx.fillStyle = cssVar(CH_COLOR[ch]);
-        C.packetSymbols(ps[i]).forEach((sym, k) => ctx.fillRect(x(t0 + k * C.SLOT_S), rowY(sym, ch) - barH / 2, Math.max(3, (C.SLOT_S / WINDOW_S) * W), barH));
+        C.packetSymbols(ps[i], PL[ch]).forEach((sym, k) => ctx.fillRect(x(t0 + k * SLOT_S), rowY(sym, ch) - barH / 2, Math.max(3, (SLOT_S / WINDOW_S) * W), barH));
       }
     }
     ctx.strokeStyle = cssVar('--fg'); ctx.lineWidth = 1;
@@ -1760,11 +1907,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     if ($('showOrig').checked) {
       // Wide and translucent, so a matching decoded track (drawn on top) reads as orange inside teal.
       ctx.strokeStyle = cssVar('--track'); ctx.lineWidth = 5; ctx.globalAlpha = 0.45;
-      for (const t of state.truth.slice(0, n)) {
-        const s = C.packetToSegment(t.q, PROFILE);
-        ctx.beginPath(); ctx.moveTo(s.x0 * W, s.y0 * W); ctx.lineTo(s.x1 * W, s.y1 * W); ctx.stroke();
-        nO++;
-      }
+      for (const t of state.truth.slice(0, n)) { strokeTrack(ctx, W, C.packetToSegment(t.q, PROFILE), 5); nO++; }
       ctx.globalAlpha = 1;
     }
     const cp = cmpPaste();
@@ -1798,8 +1941,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
         ctx.setLineDash(ch === 'musical' ? [7, 4] : []);
         for (const p of ps) {
           if (p.ch !== ch || p.idx >= n) continue;
-          const s = C.packetToSegment(p, RX_PROFILE);
-          ctx.beginPath(); ctx.moveTo(s.x0 * W, s.y0 * W); ctx.lineTo(s.x1 * W, s.y1 * W); ctx.stroke();
+          strokeTrack(ctx, W, C.packetToSegment(p, RX_PROFILE), ch === 'musical' ? 4 : 2);
           nD++; nBy[ch]++;
         }
       }
@@ -2017,9 +2159,9 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   // (a receiver that began listening late may be off by whole sixteens, as in Compare).
   function runCsv() {
     const d = runData(), rows = [];
-    const slots = C.PACKET_SLOTS, air = slots * C.SLOT_S + C.GAP_S, bits = 4 * Math.log2(C.GRID);
+    const slots = SLOTS, air = PACKET_S, bits = (SLOTS - 4) * Math.log2(C.GRID);
     const head = { build: $('buildNote').textContent.trim().split(':')[0], saved: new Date().toISOString(), role: d.role, tab: d.mode,
-      track_source: state.source, sound: $('tones').value, tone_s: C.SLOT_S, gap_s: C.GAP_S, tones_per_track: slots,
+      track_source: state.source, sound: $('tones').value, tone_s: SLOT_S, gap_s: C.GAP_S, tones_per_track: slots,
       seconds_per_track: air, payload_bits_per_track: bits, view_mm: (d.sentProfile || d.receivedProfile).fovMm,
       mm_per_length_step: (d.sentProfile || d.receivedProfile).mmPerStep, sent: d.sent ? d.sent.length : '' };
     for (const ch of CH_NAMES) {
@@ -2047,7 +2189,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     if (state.rx) {
       let any = false;
       for (const ch of CH_NAMES) for (const j of (state.rx.by[ch] ? state.rx.by[ch].rejects : [])) {
-        if (!any) { rows.push('# rejected rows hold: list,set,heard_at_s,level,then the seven tones as heard (column,row,direction,length,sequence,check 1,check 2). A value outside 0 to 15 is not a data tone'); any = true; }
+        if (!any) { rows.push('# rejected rows hold: list,set,heard_at_s,level,then the nine tones as heard (column,row,direction,length,kind,bend,sequence,check 1,check 2). A value outside 0 to 15 is not a data tone'); any = true; }
         rows.push(['rejected', ch, (j.at / state.ctx.sampleRate).toFixed(2), j.level != null ? j.level.toFixed(4) : '', ...j.vals].join(','));
       }
     }
@@ -2295,7 +2437,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     addRow(t);
     // The simulated room hands the receiver each track's sound as it is sent. The held note is its own oscillator and is
     // not in that sound, so it is added here (at the room's direct-path gain of a half) for the receiver to contend with.
-    if (state.channel === 'sim') state.rx.feed(state.tx.droning ? C.addDrone(sound, state.ctx.sampleRate, t.off, C.PLANS.musical, 0.5) : sound);
+    if (state.channel === 'sim') state.rx.feed(state.tx.droning ? C.addDrone(sound, state.ctx.sampleRate, t.off, PL.musical, 0.5) : sound);
     drawChamber(); drawSound(); setCounts(); updateHead();
   }
 
@@ -2344,7 +2486,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
 
   function emitEvent() {
     if (state.mode === 'source') {
-      sendTrack(C.sourceTrack(rnd), false);
+      sendTrack(Object.assign(C.sourceTrack(rnd), { kind: 'alpha', widthMm: 2.4, sagMm: 0 }), false);
       return;
     }
     const batch = [makeTrack()];
@@ -2356,7 +2498,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
           x: clamp01(base.x + (rnd() - 0.5) * 0.15),
           y: clamp01(base.y + (rnd() - 0.5) * 0.15),
           angle: base.angle + (rnd() - 0.5) * 0.4,
-          lengthMm: 40 + rnd() * 200,
+          lengthMm: 40 + rnd() * 200, kind: 'muon', widthMm: 0.8, sagMm: 0,
         });
       }
     }
@@ -2416,6 +2558,43 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       return `${CH_LABEL[ch]}: ${d[0]} received, ${d[1]} rejected, at least ${d[2]} missed`; }).join(' · ');
   }
 
+  // Hearing state and microphone watchdog (3.0; area 4, brought over from checkers 4.1). On: a track passed its check in
+  // the last HEAR_S seconds. Tones: sync tones heard but nothing passed. Off: neither. A live microphone always gives
+  // something, if only room noise; one that gives nothing new for MIC_DEAD_MS has stopped (phones do this after an
+  // interruption): it is reopened once by itself, then the page says so and offers a button.
+  const HEAR_S = 5, MIC_DEAD_MS = 3000;
+  const hear = { validSeen: 0, syncSeen: 0, validAt: -1e9, syncAt: -1e9, aliveSeen: 0, aliveAt: 0, tried: false, busy: false };
+  function hearReset() { Object.assign(hear, { validSeen: 0, syncSeen: 0, validAt: -1e9, syncAt: -1e9, aliveSeen: state.rx ? state.rx.alive : 0, aliveAt: performance.now(), tried: false, busy: false }); $('micRestart').hidden = true; }
+  async function micRestart(auto) {
+    hear.busy = true;
+    try { await state.ctx.resume(); await state.rx.relisten(state.ctx); setStatus(auto ? 'The microphone had stopped; it was started again.' : 'Microphone restarted.'); $('micRestart').hidden = true; }
+    catch (e) { setStatus(`The microphone could not be started again (${e.message}).`); }
+    hear.aliveAt = performance.now(); hear.busy = false;
+  }
+  function showHearing() {
+    const rx = state.rx, el = $('hearState'), now = performance.now();
+    if (!rx) return;
+    const say = (cls, text) => { el.className = 'hear ' + cls; el.textContent = text; };
+    if (rx.stats.valid > hear.validSeen) { hear.validSeen = rx.stats.valid; hear.validAt = now; }
+    if (rx.stats.syncRuns > hear.syncSeen) { hear.syncSeen = rx.stats.syncRuns; hear.syncAt = now; }
+    // rx.alive, not rx.level: the level is only the latest few milliseconds, and a short sound between true silences
+    // (as a test microphone gives) would seldom be the piece seen here.
+    if (rx.alive !== hear.aliveSeen) { hear.aliveSeen = rx.alive; hear.aliveAt = now; }
+    if (state.ctx.state !== 'running') return say('bad', 'Sound is paused: tap the page');
+    if (!hear.busy && now - hear.aliveAt > MIC_DEAD_MS) {
+      if (!hear.tried) { hear.tried = true; micRestart(true); return say('bad', 'Microphone stopped: restarting'); }
+      $('micRestart').hidden = false;
+      return say('bad', 'Microphone stopped: not hearing');
+    }
+    if (now - hear.validAt < HEAR_S * 1000) return say('on', 'Hearing tracks');
+    if (now - hear.syncAt < HEAR_S * 1000) return say('tones', 'Hearing tones, none clear');
+    return say('off', 'Not hearing');
+  }
+  $('micRestart').addEventListener('click', () => { hear.tried = true; micRestart(false); });
+  // A phone pauses the page's sound after an interruption and only a tap may start it again: any tap will do.
+  document.addEventListener('pointerdown', () => { if (state.ctx && state.ctx.state !== 'running') state.ctx.resume().catch(() => {}); });
+  window.__hear = hear;   // read by the headless tests
+
   // ---- Start and stop ----------------------------------------------------
   function resetRun() {
     if (state.tx) state.tx.close();
@@ -2424,7 +2603,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     state.rx = null; state.recovered = null; state.head = null; cmpReset();
     state.heard = new Map(); state.rxLast = {}; state.rxPick = null; state.pasted = null; $('rtbl').innerHTML = '';
     $('pasteBox').hidden = true; delete document.body.dataset.cmp; cmpMenu();
-    linkNotes = []; $('linkOut').textContent = 'not listening';
+    linkNotes = []; $('linkOut').textContent = 'not listening'; $('hearState').className = 'hear off'; $('hearState').textContent = 'not listening'; $('micRestart').hidden = true;
     $('log').innerHTML = ''; $('tbl').innerHTML = '';
     if (CLIP_URL) $('vid').pause();
     redrawAll(); updateHead();
@@ -2447,13 +2626,14 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     resetRun();
     state.channel = $('channel').value;
     state.tx = S.create(state.ctx, { profile: PROFILE, through: state.channel === 'sim' ? throughRoom : null, onSent,
-      plans: soundPlans(), drone: $('drone').checked });   // only the simulated room adds noise; real air adds its own
+      plans: soundPlans(), drone: $('drone').checked, planSet: PL });   // only the simulated room adds noise; real air adds its own
     state.truth = state.tx.sent; state.symEvents = state.tx.symEvents;
-    state.rx = R.create(state.ctx.sampleRate, { onPackets });
+    state.rx = R.create(state.ctx.sampleRate, { onPackets, planSet: PL });
     state.recovered = { packets: state.rx.packets, stats: state.rx.stats };
     if (state.channel === 'mic' || state.channel === 'recv') {
       try {
         await state.rx.listen(state.ctx);
+        hearReset();
       } catch (err) {
         setStatus(`Microphone not available (${err.message}). ` + (state.channel === 'recv' ? 'A receiver needs one: allow it in the browser and press Start again.' : 'Choose Simulated room instead.'));
         return;
@@ -2494,7 +2674,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
         + (CAM.lid ? '' : ' The lid is not set, so every track counts as a shower until you set it.'));
     }
     else scheduleNext();
-    state.drawTimer = setInterval(() => { if (state.running) { drawSound(); setCounts(); if (listening) { showLevel(); showLink(); } } }, 250);
+    state.drawTimer = setInterval(() => { if (state.running) { drawSound(); setCounts(); if (listening) { showLevel(); showLink(); showHearing(); } } }, 250);
   }
 
   // Pause: freeze the sound (the audio clock stops, so queued tones wait), the video and new tracks.
@@ -2532,6 +2712,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     state.paused = false; $('resumeBtn').hidden = true;
     state.running = false;
     clearTimeout(state.timer); clearInterval(state.timer); clearInterval(state.drawTimer);
+    $('hearState').className = 'hear off'; $('hearState').textContent = 'not listening'; $('micRestart').hidden = true;
     if (wasPaused) {   // drop tones still queued at the pause, so they do not play into the next run
       state.tx.silence();
       await state.ctx.resume();
@@ -2581,7 +2762,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
 
   // One frame loop for both sources (camera or video file): each new frame goes to camFrame().
   function startCamLoop() {
-    CAM.H = 0; CAM.lastT = 0; CAM.gapMs = 0; CAM.found = { source: 0, shower: 0 }; CAM.rings = []; CAM.resets = 0; CAM.busy = 0;
+    CAM.H = 0; CAM.lastT = 0; CAM.gapMs = 0; CAM.found = { source: 0, shower: 0 }; kindsReset(); CAM.rings = []; CAM.resets = 0; CAM.busy = 0;
     const gen = ++CAM.gen, v = $('camVid');
     const next = (cb) => (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(cb) : requestAnimationFrame(cb));
     const loop = () => { if (gen !== CAM.gen) return; camFrame(performance.now()); next(loop); };
@@ -2658,12 +2839,55 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     const t = CamDetect.chamberToTrack(e, lid);
     if (!CAM.lid) t.cls = 'shower';
     CAM.found[t.cls]++;
+    logKind(t, e, now);
     CAM.rings.push({ x: e.cx, y: e.cy, r: Math.max(12, e.ext / 2 + 6), cls: t.cls, at: now });
     const want = state.mode === 'source' ? 'source' : 'shower';
     // Keep where and when it was seen, so the log and playhead can return to it (fileT only for a video file: a live camera cannot rewind).
     const seen = { ring: { x: e.cx, y: e.cy, r: Math.max(12, e.ext / 2 + 6) }, fileT: CAM.fileUrl ? $('camVid').currentTime : null };
     if (state.running && !state.paused && isCamera() && t.cls === want) sendLive(t, seen);
   }
+
+  // Counts by kind, rate per minute, the latest tracks as pictures, and a CSV of every track (3.2; area 3). Kept for as long
+  // as the camera or video runs, Start pressed or not, so a page left by a chamber counts by itself.
+  const KIND_LABEL = { muon: 'muon', electron: 'electron', alpha: 'alpha', fog: 'fog or unsure', unsure: 'fog or unsure' }, GALLERY_N = 8;
+  function kindsReset() { CAM.kinds = { muon: 0, electron: 0, alpha: 0, other: 0 }; CAM.log = []; CAM.t0 = performance.now(); $('gallery').innerHTML = ''; showKinds(); }
+  function logKind(t, e, now) {
+    const k = t.kind in CAM.kinds ? t.kind : 'other';
+    CAM.kinds[k]++;
+    CAM.log.push({ t_s: (now - CAM.t0) / 1000, kind: k, length_mm: t.lengthMm, width_mm: t.widthMm, bend: t.sagMm != null && t.lengthMm ? t.sagMm / t.lengthMm : null,
+      x_mm: (t.x - 0.5) * CAM_PROFILE.fovMm, y_mm: (t.y - 0.5) * CAM_PROFILE.fovMm, angle_deg: (t.angle * 180) / Math.PI, cls: t.cls });
+    try {   // a 96 px picture of where it was found, from the frame the detector just used
+      const S = 96, c = document.createElement('canvas'); c.width = S; c.height = S;
+      c.getContext('2d').drawImage(CAM.ctx.canvas, Math.round(e.cx - S / 2), Math.round(e.cy - S / 2), S, S, 0, 0, S, S);
+      const fig = document.createElement('figure'), img = new Image();
+      img.src = c.toDataURL('image/png'); img.alt = `A ${KIND_LABEL[t.kind] || 'track'} found by the camera`;
+      fig.append(img, Object.assign(document.createElement('figcaption'), { textContent: KIND_LABEL[t.kind] || 'track' }));
+      $('gallery').prepend(fig);
+      while ($('gallery').children.length > GALLERY_N) $('gallery').lastChild.remove();
+    } catch (err) { /* no frame to copy from: counts still go on */ }
+    showKinds();
+  }
+  function showKinds() {
+    const k = CAM.kinds, n = CAM.log.length, mins = (performance.now() - CAM.t0) / 60000;
+    if (!n) { $('kindCounts').textContent = 'No tracks yet.'; return; }
+    const last = CAM.log.filter((r) => r.t_s >= (performance.now() - CAM.t0) / 1000 - 60).length;
+    $('kindCounts').textContent = `Tracks: ${n} (muons ${k.muon}, electrons ${k.electron}, alphas ${k.alpha}, fog or unsure ${k.other}). `
+      + `Last minute: ${last}. Average: ${(n / Math.max(mins, 1 / 60)).toFixed(1)} a minute over ${mins.toFixed(1)} min.`;
+  }
+  function tracksCsv() {
+    const cols = ['t_s', 'kind', 'length_mm', 'width_mm', 'bend', 'x_mm', 'y_mm', 'angle_deg', 'cls'];
+    const f = (v) => (v == null ? '' : typeof v === 'number' ? (Math.round(v * 100) / 100).toString() : v);
+    return ['# ' + $('buildNote').textContent.trim().split(':')[0] + '; kinds are by plain rules, provisional; bend = bow / length, + to the right of the direction; x, y from the centre, mm',
+      cols.join(',')].concat(CAM.log.map((r) => cols.map((c) => f(r[c])).join(','))).join('\n') + '\n';
+  }
+  $('saveTracksBtn').addEventListener('click', () => {
+    const a = document.createElement('a'), stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+    a.href = URL.createObjectURL(new Blob([tracksCsv()], { type: 'text/csv' }));
+    a.download = `cloud_chamber_tracks_${stamp}.csv`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    setStatus(`Saved ${a.download} (${CAM.log.length} tracks) to this computer's Downloads folder.`);
+  });
+  window.__camTrack = camTrack; window.__tracksCsv = tracksCsv;   // read by the headless tests
 
   function drawCamOverlay(now, v) {
     const cv = $('camOverlay'), ctx = cv.getContext('2d');
@@ -2780,7 +3004,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       setCap('capRec', `The newest ${RX_SHOWN} tracks decoded from the sound, each drawn when its last tone is heard.`,
         'Orange: from plain tones. Purple dashes: from musical notes. Tracks that fail the check are dropped, never guessed. “Missed” counts gaps in the sequence numbers.');
     } else {
-      setCap('capSound', 'Each track becomes eight tones; pitch carries the value. Time runs left to right over the last 30 seconds.',
+      setCap('capSound', 'Each track becomes ten tones; pitch carries the value. Time runs left to right over the last 30 seconds.',
         'The tones are a sync tone, then column, row, direction and length, then a sequence number and two check tones.'
         + (both ? ' Each track is sent twice at once, in plain tones (upper band) and in musical notes (lower band).' : ''));
       setCap('capRec', `Teal: ${src ? 'alpha tracks' : 'tracks'} as sent. Orange: decoded from the sound as it is heard.`,
@@ -2914,7 +3138,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
 
   // ---- Detector tuning (operator controls, remembered in this browser) ----------------------------
   // Sensitivity 0..100 maps to the noise multiple the detector needs: 5.5 (strict) .. 1.5 (sensitive); 50 = 3.5, the tuned default.
-  const TUNE_KEY = 'cc_cam_tuning', TUNE_DEFAULT = { sens: 50, minLen: 30, roi: null };
+  const TUNE_KEY = 'cc_cam_tuning', TUNE_DEFAULT = { sens: 50, minLen: 12, roi: null };   // 12 px: tuned on IMG_0037 (v2.11)
   const sensToK = (v) => 5.5 - 4 * (v / 100);
   function applyTuning(t) {
     $('sens').value = t.sens; $('minLen').value = t.minLen;
@@ -2964,6 +3188,12 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   // A link can open the page already set as sender or receiver (one QR code per device): ...?role=send or ...?role=recv.
   // Anything else in the address leaves the page as it always opened.
   const urlRole = new URLSearchParams(location.search).get('role');
+  // ...?run=camera opens the camera at once and counts tracks by kind with no button pressed (3.2; area 3, a chamber left
+  // running in a classroom). The browser still asks once for the camera. Sound is not started: press Start chamber for that.
+  if (new URLSearchParams(location.search).get('run') === 'camera') {
+    setSource('camera').then((ok) => setStatus(ok ? 'Started from the link: the camera is counting tracks by kind. Give the picture a few seconds to settle.'
+      : 'This link starts the camera, but no camera could be opened. Allow the camera and reload.'));
+  }
   if (urlRole === 'send' || urlRole === 'recv') { $('channel').value = urlRole; state.channel = urlRole; }
   cmpMenu();
   applyUI();
