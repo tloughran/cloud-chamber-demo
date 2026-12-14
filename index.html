@@ -426,7 +426,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 3.2 (14 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
+  <p class="caption" id="buildNote">Version 3.3 (14 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -1158,7 +1158,8 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
 
     function sendLive(tr, extra) {
       if (behind() > MAX_BEHIND_S) { tx.dropped++; return null; }
-      return send(Object.assign({ x: tr.x, y: tr.y, angle: tr.angle, lengthMm: tr.lengthMm }, extra), false);
+      // kind, width and bend too (3.3): 3.0 to 3.2 dropped them here, so every camera track was heard as kind 'other'
+      return send(Object.assign({ x: tr.x, y: tr.y, angle: tr.angle, lengthMm: tr.lengthMm, kind: tr.kind, widthMm: tr.widthMm, sagMm: tr.sagMm }, extra), false);
     }
 
     function silence() {
@@ -1397,6 +1398,69 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     return 'muon';
   }
 
+  // How clearly a track is its kind: 0 on the edge of a rule that decided it, 1 far from every such edge (each distance
+  // as a fraction of the threshold). Fog and unsure: 0. Used to choose which tracks to send when they come faster than
+  // sound can carry them (3.3; Tom, 14 Dec: quality checks on which tracks are sent).
+  function kindMargin(e, mmPerPx) {
+    const k = classifyChamber(e, mmPerPx);
+    if (k === 'fog' || k === 'unsure') return 0;
+    const w = e.w * mmPerPx, len = e.ext * mmPerPx, wig = e.wig * mmPerPx;
+    const above = (v, t) => (v - t) / t, below = (v, t) => (t - v) / t;
+    let m;
+    if (wig >= KIND.E_WIG) m = Math.min(above(wig, KIND.E_WIG), below(w, KIND.FOG_W));
+    else if (k === 'alpha') m = Math.min(above(w, KIND.ALPHA_W), below(w, KIND.FOG_W), below(len, KIND.ALPHA_LEN), below(wig, KIND.E_WIG));
+    else if (k === 'electron') m = Math.min(below(len, KIND.MU_LEN), below(w, KIND.ALPHA_W), below(wig, KIND.E_WIG));
+    else m = Math.min(above(len, KIND.MU_LEN), below(w, KIND.ALPHA_W), below(wig, KIND.E_WIG));
+    return Math.max(0, Math.min(1, m));
+  }
+
+  // Which camera tracks to send. Tracks are offered as the detector finds them; take() is called when the sound is free
+  // and returns the best one waiting, or null. Quality checks: fog and unsure are never sent; a track at the same place
+  // and direction as one offered or sent in the last DUP_S seconds is the same track seen again, and only the clearer of
+  // the two is kept; a track waiting longer than POOL_S is dropped (it would be heard too late to match the picture).
+  // Best: clearest kind (kindMargin), plus a bonus for a kind not among the last few sent, so the kinds heard are both
+  // trustworthy and varied. Times in seconds; positions in mm (x, y are fractions of fovMm).
+  const PICK = { POOL_S: 3, DUP_S: 1.5, DUP_MM: 8, DUP_DEG: 20, RECENT: 3, VARIETY: 0.25 };
+  function makeTrackPicker(fovMm) {
+    let pool = [];
+    const sent = [], stats = { offered: 0, fog: 0, repeats: 0, late: 0, sent: 0 };
+    const same = (a, b) => {
+      const d = Math.hypot(a.x - b.x, a.y - b.y) * fovMm;
+      let da = Math.abs(a.angle - b.angle) % Math.PI; da = Math.min(da, Math.PI - da);
+      return d <= PICK.DUP_MM && (da * 180) / Math.PI <= PICK.DUP_DEG;
+    };
+    function offer(track, now, extra) {
+      stats.offered++;
+      if (track.kind === 'fog' || track.kind === 'unsure' || track.kind == null) { stats.fog++; return false; }
+      const m = track.margin || 0;
+      if (sent.some((s) => now - s.at <= PICK.DUP_S && same(s.track, track))) { stats.repeats++; return false; }
+      const twin = pool.find((p) => now - p.at <= PICK.DUP_S && same(p.track, track));
+      if (twin) {
+        stats.repeats++;
+        if (m > (twin.track.margin || 0)) Object.assign(twin, { track, extra, at: now });
+        return false;
+      }
+      pool.push({ track, extra, at: now });
+      return true;
+    }
+    function take(now) {
+      const fresh = pool.filter((p) => now - p.at <= PICK.POOL_S);
+      stats.late += pool.length - fresh.length;
+      pool = fresh;
+      if (!pool.length) return null;
+      const recent = sent.slice(-PICK.RECENT).map((s) => s.track.kind);
+      const score = (p) => (p.track.margin || 0) + PICK.VARIETY * (1 - recent.filter((k) => k === p.track.kind).length / PICK.RECENT);
+      let best = 0;
+      for (let i = 1; i < pool.length; i++) if (score(pool[i]) > score(pool[best]) || (score(pool[i]) === score(pool[best]) && pool[i].at > pool[best].at)) best = i;
+      const p = pool.splice(best, 1)[0];
+      sent.push({ track: p.track, at: now });
+      while (sent.length > 50) sent.shift();
+      stats.sent++;
+      return p;
+    }
+    return { offer, take, stats, waiting: () => pool.length };
+  }
+
   function makeChamberDetector() {
     let W = 0, H = 0, bg, noise, g, d, mask, lab, prevLab, stack, prevComps = [], nextId = 1, dil, glare, glareT, on, dl, warmT = 0, lastT = null, nFrames = 0, roi = null;
     function init(w, h) {
@@ -1608,11 +1672,11 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       cls: gapMm < 25 ? 'source' : 'shower',
       widthMm: mm(e.w), sagMm: e.sag == null ? null : (d0 <= d1 ? 1 : -1) * e.sag * mmPerPx, wiggleMm: mm(e.wig),
       bMean: e.bMean == null ? null : e.bMean, bPeak: e.bPeak == null ? null : e.bPeak,
-      kind: classifyChamber(e, mmPerPx),
+      kind: classifyChamber(e, mmPerPx), margin: kindMargin(e, mmPerPx),
     };
   }
 
-  return { P, gaussKernel, gaussianBlur, fastBlur, detect, makeLinker, toTrack, CP, KIND, classifyChamber, makeChamberDetector, chamberToTrack };
+  return { P, gaussKernel, gaussianBlur, fastBlur, detect, makeLinker, toTrack, CP, KIND, classifyChamber, kindMargin, PICK, makeTrackPicker, makeChamberDetector, chamberToTrack };
 });
 
 </script>
@@ -2597,6 +2661,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
 
   // ---- Start and stop ----------------------------------------------------
   function resetRun() {
+    CAM.picker = CamDetect.makeTrackPicker(CAM_PROFILE.fovMm);
     if (state.tx) state.tx.close();
     state.tx = null; state.truth = []; state.symEvents = []; state.slow = 1;
     if (state.rx) state.rx.close();
@@ -2830,6 +2895,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     if (r.busy) CAM.busy++;
     CAM.dets = r.dets;
     for (const e of r.events) camTrack(e, now);
+    pumpPicker(now);
     drawCamOverlay(now, v);
   }
 
@@ -2844,7 +2910,14 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     const want = state.mode === 'source' ? 'source' : 'shower';
     // Keep where and when it was seen, so the log and playhead can return to it (fileT only for a video file: a live camera cannot rewind).
     const seen = { ring: { x: e.cx, y: e.cy, r: Math.max(12, e.ext / 2 + 6) }, fileT: CAM.fileUrl ? $('camVid').currentTime : null };
-    if (state.running && !state.paused && isCamera() && t.cls === want) sendLive(t, seen);
+    // 3.3: not sent at once. Offered to the picker, which leaves out fog and repeats and sends the clearest when the sound is free.
+    if (state.running && !state.paused && isCamera() && t.cls === want && state.channel !== 'recv') CAM.picker.offer(t, now / 1000, seen);
+  }
+  const PICK_LEAD_S = 0.25;   // queue the next track when less than this much sound is left to play, so the air is never idle
+  function pumpPicker(now) {
+    if (!state.running || state.paused || !state.tx || state.channel === 'recv' || state.tx.behind() >= PICK_LEAD_S) return;
+    const p = CAM.picker.take(now / 1000);
+    if (p) { sendLive(p.track, p.extra); showKinds(); }
   }
 
   // Counts by kind, rate per minute, the latest tracks as pictures, and a CSV of every track (3.2; area 3). Kept for as long
@@ -2872,7 +2945,8 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     if (!n) { $('kindCounts').textContent = 'No tracks yet.'; return; }
     const last = CAM.log.filter((r) => r.t_s >= (performance.now() - CAM.t0) / 1000 - 60).length;
     $('kindCounts').textContent = `Tracks: ${n} (muons ${k.muon}, electrons ${k.electron}, alphas ${k.alpha}, fog or unsure ${k.other}). `
-      + `Last minute: ${last}. Average: ${(n / Math.max(mins, 1 / 60)).toFixed(1)} a minute over ${mins.toFixed(1)} min.`;
+      + `Last minute: ${last}. Average: ${(n / Math.max(mins, 1 / 60)).toFixed(1)} a minute over ${mins.toFixed(1)} min.`
+      + (CAM.picker && CAM.picker.stats.offered ? ` Sound: ${CAM.picker.stats.sent} sent, the clearest first; left out ${CAM.picker.stats.fog} fog or unsure, ${CAM.picker.stats.repeats} repeats, ${CAM.picker.stats.late} too late.` : '');
   }
   function tracksCsv() {
     const cols = ['t_s', 'kind', 'length_mm', 'width_mm', 'bend', 'x_mm', 'y_mm', 'angle_deg', 'cls'];
@@ -2887,7 +2961,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     setStatus(`Saved ${a.download} (${CAM.log.length} tracks) to this computer's Downloads folder.`);
   });
-  window.__camTrack = camTrack; window.__tracksCsv = tracksCsv;   // read by the headless tests
+  window.__camTrack = camTrack; window.__pumpPicker = pumpPicker; window.__tracksCsv = tracksCsv;   // read by the headless tests
 
   function drawCamOverlay(now, v) {
     const cv = $('camOverlay'), ctx = cv.getContext('2d');
