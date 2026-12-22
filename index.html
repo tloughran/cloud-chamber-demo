@@ -426,7 +426,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 3.3 (14 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
+  <p class="caption" id="buildNote">Version 3.4 (22 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -1379,6 +1379,31 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   const CP = {
     BLUR: 1.0, K_SIG: 3.5, AMIN: 15, EXT_MIN: 12, LINE: 3.0, PERSIST_S: 0.2, TAU_S: 1.3,
     GLARE: 200, BORDER: 16, JUMP: 12, WARM_S: 1.0, BUSY: 0.05, WIDTH_MAX: 9, CLOSE: 1,
+    // Stacking (3.4; Tom, 18 Dec: "stacks of images are what you need, not single images"). A trail lasts about a
+    // second and mist grain a frame or two, so the detector looks at a running average of the last STACK_S seconds
+    // instead of one frame: grain averages away and a faint trail stays. 0 turns stacking off (3.3 behaviour).
+    //   STACK_K  the averaged picture is quieter, so its threshold is this fraction of the one-frame threshold
+    //   HYST     a blob must hold AMIN pixels above the threshold; it then grows through pixels above HYST x threshold,
+    //            so the faint parts of a trail join its bright parts into one track
+    //   SETTLE_S, HOLD_S  a track is reported once it has stopped growing for SETTLE_S (or at HOLD_S at the latest),
+    //            at the longest it was seen, not at first sight when only its brightest piece shows
+    // On from 3.4. A wider CLOSE or a lower HYST joins more, but fattens tracks until a thin muon reads as fog.
+    STACK_S: 0.3, STACK_K: 0.55, HYST: 0.6, SETTLE_S: 0.25, HOLD_S: 1.0,
+    // Long faint trails (from 3.4, with stacking only; see makeLineFinder). LINE_K 0 = off.
+    //   LINE_K     how far a line's summed brightness must stand above chance, in standard deviations
+    //   LINE_NA    number of directions tried (180 degrees / LINE_NA apart);  LINE_DT  seconds between searches
+    //   LINE_CLIP  each pixel counts at most this many noise levels, so one bright blob is not a line
+    //   LINE_HP    broad fog is removed first: the mean over a square of this half-width (quarter-size px) is taken off
+    //   LINE_C     a trail's ends are where its brightness per step falls below this (noise levels)
+    //   LINE_MINQ  shortest line taken, quarter-size px (shorter tracks are the blob detector's)
+    //   LINE_CAP   each step along a line counts at most this much;  LINE_END  how far an end piece must stand out by itself
+    //   LINE_S, LINE_LIT  the finished line's own score, and the share of its steps that must be lit
+    //   LINE_EDGE  most background step across the line, grey levels x square root of its steps (plate edges, reflections)
+    //   LINE_OWN   a line with this share of its length on one blob is that blob, not a longer trail
+    //   LINE_WAIT_S  a blob waits this long before it is reported, in case it is a piece of a line
+    //   LINE_GONE_S, LINE_HOLD_S  a line is reported once, at its clearest, when it has faded for GONE_S or at HOLD_S
+    LINE_K: 5, LINE_NA: 90, LINE_DT: 0.2, LINE_CLIP: 2.5, LINE_HP: 6, LINE_C: 0.4, LINE_MINQ: 30, LINE_GONE_S: 0.4, LINE_HOLD_S: 1.5,
+    LINE_CAP: 3, LINE_END: 6, LINE_S: 10, LINE_LIT: 0.6, LINE_OWN: 0.6, LINE_WAIT_S: 0.8, LINE_EDGE: 70,
   };
 
   // Particle kind from a track's shape (Tom, 13 Dec): thin and long and smooth = muon; thin and short, or wandering = electron
@@ -1409,7 +1434,9 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     let m;
     if (wig >= KIND.E_WIG) m = Math.min(above(wig, KIND.E_WIG), below(w, KIND.FOG_W));
     else if (k === 'alpha') m = Math.min(above(w, KIND.ALPHA_W), below(w, KIND.FOG_W), below(len, KIND.ALPHA_LEN), below(wig, KIND.E_WIG));
-    else if (k === 'electron') m = Math.min(below(len, KIND.MU_LEN), below(w, KIND.ALPHA_W), below(wig, KIND.E_WIG));
+    // Short and thin: clearest at a third to a half of the muon length. The shortest specks are not the clearest electrons;
+    // scored that way (3.3) they were sent ahead of every longer track.
+    else if (k === 'electron') m = Math.min(below(len, KIND.MU_LEN), (2 * len) / KIND.MU_LEN, below(w, KIND.ALPHA_W), below(wig, KIND.E_WIG));
     else m = Math.min(above(len, KIND.MU_LEN), below(w, KIND.ALPHA_W), below(wig, KIND.E_WIG));
     return Math.max(0, Math.min(1, m));
   }
@@ -1461,11 +1488,173 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     return { offer, take, stats, waiting: () => pool.length };
   }
 
+  // Long faint trails. A muon's trail can be 40 mm long and yet, pixel by pixel, no brighter than the mist grain: the eye
+  // finds it by its length, and a detector that thresholds pixels first never sees it. So brightness is added up ALONG
+  // every candidate line (a Radon transform of the stacked difference picture, at quarter size, in noise units), and a
+  // line whose sum stands LINE_K deviations above chance is a candidate. Its ends are then found by walking the line.
+  // run() returns events in the detector's format (full-size px); covers(e) says whether a blob event lies on a line
+  // being followed (so the bright part of a long trail is not counted a second time).
+  function makeLineFinder() {
+    const Q = 4;
+    let qw = 0, qh = 0, zq, ok, hp, vs, I1, I0, acc, cnt, okC = null, nb = 0, off = 0, na = 0, ownId, ownT, lastRun = -1e9, act = [];
+    function init(W, H) {
+      okC = null; qw = (W / Q) | 0; qh = (H / Q) | 0; const n = qw * qh; na = CP.LINE_NA; ownId = new Int32Array(n); ownT = new Float64Array(n).fill(-1e9);
+      zq = new Float32Array(n); ok = new Uint8Array(n); hp = new Float32Array(n);
+      I1 = new Float64Array((qw + 1) * (qh + 1)); I0 = new Float64Array((qw + 1) * (qh + 1));
+      off = Math.ceil(Math.hypot(qw, qh)) + 2; nb = 2 * off + 1; vs = new Float32Array(nb); acc = new Float32Array(na * nb); cnt = new Float32Array(na * nb);
+    }
+    function reset() { act = []; lastRun = -1e9; if (ownT) ownT.fill(-1e9); }
+    // Which blob was last seen at each quarter-size pixel, and when. A line lying mostly on ONE blob is that blob again
+    // (a bright track, a stretch of a curly one, or its afterimage in the stack), and the blob is the better measured.
+    // A line running through several blobs, or well beyond one, is a longer trail and stands.
+    function note(id, pts, W, H, t) {
+      if (((W / Q) | 0) !== qw || ((H / Q) | 0) !== qh || na !== CP.LINE_NA) init(W, H);
+      for (const i of pts) { const x = ((i % W) / Q) | 0, y = (((i / W) | 0) / Q) | 0; if (x < qw && y < qh) { ownId[y * qw + x] = id; ownT[y * qw + x] = t; } }
+    }
+    function owned(e, t) {
+      const n = Math.max(2, Math.round(e.ext / Q)), hits = new Map();
+      for (let k = 0; k < n; k++) { const f = k / (n - 1), x = ((e.x0 + f * (e.x1 - e.x0)) / Q) | 0, y = ((e.y0 + f * (e.y1 - e.y0)) / Q) | 0, seen = new Set();
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= qw || yy >= qh) continue;
+          const j = yy * qw + xx; if (t - ownT[j] <= CP.LINE_HOLD_S) seen.add(ownId[j]); }
+        for (const id of seen) hits.set(id, (hits.get(id) || 0) + 1); }
+      for (const h of hits.values()) if (h >= CP.LINE_OWN * n) return true;
+      return false;
+    }
+    // Parabola through slice centres (s in -1..1): returns the bow at the middle and the RMS wander about the arc.
+    function bow(sv, qv) {
+      const m = sv.length; let S1 = 0, S2 = 0, S3 = 0, S4 = 0, T0 = 0, T1 = 0, T2 = 0;
+      for (let k = 0; k < m; k++) { const a = sv[k], q = qv[k], a2 = a * a; S1 += a; S2 += a2; S3 += a2 * a; S4 += a2 * a2; T0 += q; T1 += a * q; T2 += a2 * q; }
+      const det = m * (S2 * S4 - S3 * S3) - S1 * (S1 * S4 - S3 * S2) + S2 * (S1 * S3 - S2 * S2);
+      if (m < 3 || Math.abs(det) < 1e-9) return { sag: 0, wig: 0 };
+      const c0 = (T0 * (S2 * S4 - S3 * S3) - S1 * (T1 * S4 - S3 * T2) + S2 * (T1 * S3 - S2 * T2)) / det;
+      const c1 = (m * (T1 * S4 - T2 * S3) - T0 * (S1 * S4 - S3 * S2) + S2 * (S1 * T2 - S2 * T1)) / det;
+      const c2 = (m * (S2 * T2 - S3 * T1) - S1 * (S1 * T2 - S2 * T1) + T0 * (S1 * S3 - S2 * S2)) / det;
+      let rs = 0; for (let k = 0; k < m; k++) { const r = qv[k] - (c0 + c1 * sv[k] + c2 * sv[k] * sv[k]); rs += r * r; }
+      return { sag: -c2, wig: Math.sqrt(rs / m) };
+    }
+    function search(st, bg, noise, glare, W, H, xs, xe, ys, ye) {
+      if (((W / Q) | 0) !== qw || ((H / Q) | 0) !== qh || na !== CP.LINE_NA) init(W, H);
+      const C = CP.LINE_CLIP, n = qw * qh; let nOk = 0;
+      for (let qy = 0; qy < qh; qy++) for (let qx = 0; qx < qw; qx++) {
+        const x0 = qx * Q, y0 = qy * Q, j = qy * qw + qx; let sum = 0, good = x0 >= xs && x0 + Q <= xe && y0 >= ys && y0 + Q <= ye;
+        if (good) for (let dy = 0; dy < Q && good; dy++) { const r = (y0 + dy) * W + x0;
+          for (let dx = 0; dx < Q; dx++) { const i = r + dx; if (glare[i]) { good = false; break; } const v = st[i] / (noise[i] + 1); sum += v > C ? C : v < -C ? -C : v; } }
+        ok[j] = good ? 1 : 0; zq[j] = good ? sum / (Q * Q) : 0; nOk += ok[j];
+      }
+      if (nOk < 2000) return [];
+      // Take off the broad fog: the mean of the usable pixels in a square around each pixel.
+      const iw = qw + 1;
+      for (let y = 0; y < qh; y++) { let r1 = 0, r0 = 0; for (let x = 0; x < qw; x++) { const j = y * qw + x; r1 += zq[j]; r0 += ok[j];
+        I1[(y + 1) * iw + x + 1] = I1[y * iw + x + 1] + r1; I0[(y + 1) * iw + x + 1] = I0[y * iw + x + 1] + r0; } }
+      const R = CP.LINE_HP; let sa = 0;
+      for (let y = 0; y < qh; y++) { const ya = Math.max(0, y - R), yb = Math.min(qh, y + R + 1);
+        for (let x = 0; x < qw; x++) { const j = y * qw + x; if (!ok[j]) { hp[j] = 0; continue; }
+          const xa = Math.max(0, x - R), xb = Math.min(qw, x + R + 1);
+          const m1 = I1[yb * iw + xb] - I1[ya * iw + xb] - I1[yb * iw + xa] + I1[ya * iw + xa], m0 = I0[yb * iw + xb] - I0[ya * iw + xb] - I0[yb * iw + xa] + I0[ya * iw + xa];
+          hp[j] = zq[j] - m1 / m0; sa += Math.abs(hp[j]); } }
+      const sig = Math.max(1e-6, (1.2533 * sa) / nOk);
+      // Add up along every line: direction index a (normal at angle a * pi / na), distance from the corner in bins.
+      // The counts of usable pixels per line depend only on which pixels are usable, so they are redone only when that changes.
+      let same = okC != null && okC.length === n; for (let j = 0; same && j < n; j++) if (ok[j] !== okC[j]) same = false;
+      if (!same) { okC = ok.slice(); cnt.fill(0); }
+      acc.fill(0);
+      for (let a = 0; a < na; a++) { const th = (a * Math.PI) / na, c = Math.cos(th), s = Math.sin(th), ab = a * nb;
+        for (let y = 0; y < qh; y++) { const base = y * s + off + 0.5, r = y * qw;   // hp is 0 where a pixel is not usable
+          for (let x = 0; x < qw; x++) acc[ab + ((base + x * c) | 0)] += hp[r + x];
+          if (!same) for (let x = 0; x < qw; x++) if (ok[r + x]) cnt[ab + ((base + x * c) | 0)]++; } }
+      // Chance level is judged direction by direction (middle value and spread of that direction's sums): mist that
+      // falls in streaks makes every line along the streaks add up high, and that must not count as a trail.
+      const cand = [], K = CP.LINE_K, MINQ = CP.LINE_MINQ, sigA = new Float32Array(na), tmp = [];
+      for (let a = 0; a < na; a++) { tmp.length = 0;
+        for (let k = a * nb; k < (a + 1) * nb; k++) if (cnt[k] >= MINQ) tmp.push(acc[k] / Math.sqrt(cnt[k]));
+        if (tmp.length < 20) { sigA[a] = sig; continue; }
+        tmp.sort((u, v) => u - v); const med = tmp[tmp.length >> 1], dev = tmp.map((v) => Math.abs(v - med)).sort((u, v) => u - v);
+        sigA[a] = Math.max(sig, 1.4826 * dev[dev.length >> 1]);
+        for (let k = a * nb; k < (a + 1) * nb; k++) if (cnt[k] >= MINQ) { const sc = (acc[k] / Math.sqrt(cnt[k]) - med) / sigA[a]; if (sc > K) cand.push([sc, k]); } }
+      cand.sort((u, v) => v[0] - u[0]);
+      const out = [];
+      for (let ci = 0; ci < cand.length && ci < 400 && out.length < 12; ci++) {
+        const k = cand[ci][1], a = (k / nb) | 0, rho = (k % nb) - off, th = (a * Math.PI) / na, c = Math.cos(th), s = Math.sin(th);
+        // Walk the line; value per step = brightness of the 3 px across it, in noise units, less LINE_C. The trail is
+        // the stretch with the largest total (so gaps between droplets are bridged, and the ends are where it runs out).
+        const val = (sp, o) => { const x = Math.round(rho * c - sp * s + o * c), y = Math.round(rho * s + sp * c + o * s); return x < 0 || y < 0 || x >= qw || y >= qh || !ok[y * qw + x] ? null : hp[y * qw + x]; };
+        let best = 0, b0 = 0, b1 = -1, run = 0, r0 = -off;
+        for (let sp = -off; sp <= off; sp++) { let p = 0, m = 0; for (let o = -1; o <= 1; o++) { const v = val(sp, o); if (v != null) { p += v; m++; } }
+          vs[sp + off] = m ? p / (sigA[a] * Math.sqrt(m)) : 0; }
+        // Each step counts at most LINE_CAP, so one bright piece cannot carry the line across empty chamber.
+        const step = (sp) => Math.min(vs[sp + off], CP.LINE_CAP);
+        for (let sp = -off; sp <= off; sp++) { const v = step(sp) - CP.LINE_C;
+          if (run <= 0) { run = v; r0 = sp; } else run += v;
+          if (run > best) { best = run; b0 = r0; b1 = sp; } }
+        if (b1 - b0 + 1 < MINQ) continue;
+        // Bring each end in to the outermost piece that stands out by itself (LINE_END) when half the trail's own typical
+        // brightness is taken off each step: a bright trail then stops where it stops instead of running on into the noise,
+        // and a trail in pieces still reaches from its first piece to its last.
+        const typical = []; for (let sp = b0; sp <= b1; sp++) typical.push(step(sp)); typical.sort((u, v) => u - v);
+        const less = Math.max(CP.LINE_C, typical[typical.length >> 1] / 2);
+        const endFrom = (from, to, dir) => { let r = 0, start = from;
+          for (let sp = from; sp !== to + dir; sp += dir) { if (r <= 0) { r = 0; start = sp; } r += step(sp) - less; if (r >= CP.LINE_END) return start; }
+          return from; };
+        [b0, b1] = [endFrom(b0, b1, 1), endFrom(b1, b0, -1)];
+        const len = b1 - b0 + 1; if (len < MINQ) continue;
+        let sum = 0, lit = 0; for (let sp = b0; sp <= b1; sp++) { sum += vs[sp + off]; if (vs[sp + off] > CP.LINE_C) lit++; }
+        const score = sum / Math.sqrt(len); if (score < CP.LINE_S || lit < CP.LINE_LIT * len) continue;
+        // Shape: width from the profile across the line; bow and wander from the centre of 8-step slices.
+        const prof = new Float64Array(11), sv = [], qv = [];
+        for (let s0 = b0; s0 <= b1; s0 += 8) { const sl = new Float64Array(9); let mx = 0;
+          for (let sp = s0; sp < s0 + 8 && sp <= b1; sp++) for (let o = -5; o <= 5; o++) { const v = val(sp, o) || 0; prof[o + 5] += v; if (o >= -4 && o <= 4) sl[o + 4] += v; }
+          for (let o = 0; o < 9; o++) if (sl[o] > mx) mx = sl[o];
+          let w = 0, wo = 0; for (let o = 0; o < 9; o++) if (sl[o] > mx / 2) { w += sl[o]; wo += sl[o] * (o - 4); }
+          if (w > 0 && mx > 2 * sig) { sv.push(((s0 + 4 - b0) / len) * 2 - 1); qv.push((wo / w) * Q); } }
+        let pm = 0, pa = 0; for (let o = 0; o < 11; o++) { if (prof[o] > pm) pm = prof[o]; if (prof[o] > 0) pa += prof[o]; }
+        const sh = bow(sv, qv), fx = (sp) => (rho * c - sp * s) * Q + Q / 2, fy = (sp) => (rho * s + sp * c) * Q + Q / 2;
+        let bs = 0, bp = 0, bn = 0;
+        for (let sp = b0; sp <= b1; sp += 0.5) { const x = Math.round(fx(sp)), y = Math.round(fy(sp)); if (x < 0 || y < 0 || x >= W || y >= H) continue; const v = st[y * W + x]; bs += v; bn++; if (v > bp) bp = v; }
+        const ext = len * Q, w = pm > 0 ? (pa / pm) * Q : Q;
+        out.push({ x0: fx(b0), y0: fy(b0), x1: fx(b1), y1: fy(b1), ext, a: ext * w, cx: fx((b0 + b1) / 2), cy: fy((b0 + b1) / 2), w, sag: sh.sag, wig: sh.wig, bMean: bn ? bs / bn : 0, bPeak: bp, line: true, score, lit: lit / len });
+        // A plate edge, a scratch or the rim of a reflection shimmers along its whole length and adds up like a trail, but it
+        // is there in the background too: the step in the background across the line, averaged along it, gives it away.
+        const across = new Float64Array(9), nx = c, ny = s; let nAc = 0;
+        for (let sp = b0; sp <= b1; sp++) { const x = fx(sp), y = fy(sp); if (x < 18 || y < 18 || x >= W - 18 || y >= H - 18) continue; nAc++;
+          for (let o = -4; o <= 4; o++) across[o + 4] += bg[Math.round(y + 4 * o * ny) * W + Math.round(x + 4 * o * nx)]; }
+        let edge = 0; for (let o = 0; o < 7; o++) edge = Math.max(edge, Math.abs(across[o + 2] - across[o]) / Math.max(1, nAc));
+        if (edge * Math.sqrt(len) > CP.LINE_EDGE) out.pop(); else out[out.length - 1].edge = edge;   // the longer the line, the surer a small step is
+        // Take this trail out of the picture so a neighbouring line through the same pixels is not a second trail.
+        for (let sp = b0 - 2; sp <= b1 + 2; sp++) for (let o = -4; o <= 4; o++) { const x = Math.round(rho * c - sp * s + o * c), y = Math.round(rho * s + sp * c + o * s); if (x >= 0 && y >= 0 && x < qw - 1 && y < qh - 1) { hp[y * qw + x] = 0; hp[y * qw + x + 1] = 0; } }
+      }
+      return out;
+    }
+    // Is (px, py) beside the line a -> b (within tol px across, and within its length plus a quarter either end)?
+    function near(L, px, py, tol) {
+      const dx = L.x1 - L.x0, dy = L.y1 - L.y0, len = Math.hypot(dx, dy) || 1, al = ((px - L.x0) * dx + (py - L.y0) * dy) / len, ac = Math.abs((px - L.x0) * dy - (py - L.y0) * dx) / len;
+      return ac <= tol && al >= -0.25 * len && al <= 1.25 * len;
+    }
+    function run(st, bg, noise, glare, W, H, xs, xe, ys, ye, t) {
+      const events = [];
+      if (t - lastRun >= CP.LINE_DT) {
+        lastRun = t;
+        for (const e of search(st, bg, noise, glare, W, H, xs, xe, ys, ye)) {
+          const ang = Math.atan2(e.y1 - e.y0, e.x1 - e.x0);
+          let L = act.find((q) => { let da = Math.abs(ang - q.ang) % Math.PI; if (da > Math.PI / 2) da = Math.PI - da; return da < 0.21 && (near(q.best, e.cx, e.cy, 14) || near(e, q.best.cx, q.best.cy, 14)); });
+          if (!L) { act.push({ ang, best: e, t0: t, tLast: t, n: 1, sent: false, own: false }); L = act[act.length - 1], L.sent = L.own = owned(e, t); }
+          else { L.tLast = t; L.n++; if (!L.sent && owned(e, t)) L.sent = L.own = true; if (!L.sent && e.score > L.best.score) { L.best = e; L.ang = ang; } }
+        }
+      }
+      // Reported once: seen at least twice, then at its clearest when it has faded or been held long enough.
+      for (const L of act) if (!L.sent && L.n >= 2 && (t - L.tLast >= CP.LINE_GONE_S || t - L.t0 >= CP.LINE_HOLD_S)) { L.sent = true; events.push(L.best); }
+      act = act.filter((L) => t - L.tLast < Math.max(1, CP.LINE_GONE_S + CP.LINE_DT));
+      return events;
+    }
+    function covers(e) { return act.some((L) => !L.own && L.n >= 2 && e.ext < CP.LINE_OWN * L.best.ext && near(L.best, e.x0, e.y0, 16) && near(L.best, e.x1, e.y1, 16)); }
+    return { run, covers, note, reset };
+  }
+
   function makeChamberDetector() {
-    let W = 0, H = 0, bg, noise, g, d, mask, lab, prevLab, stack, prevComps = [], nextId = 1, dil, glare, glareT, on, dl, warmT = 0, lastT = null, nFrames = 0, roi = null;
+    const lf = makeLineFinder();
+    let W = 0, H = 0, bg, noise, g, d, st, done = new Map(), mask, lab, prevLab, stack, prevComps = [], nextId = 1, dil, glare, glareT, on, dl, warmT = 0, lastT = null, nFrames = 0, roi = null, held = [], stVar = 0.1107;
     function init(w, h) {
       W = w; H = h; const n = W * H;
-      bg = null; noise = new Float32Array(n); d = new Float32Array(n); mask = new Uint8Array(n);
+      bg = null; noise = new Float32Array(n); d = new Float32Array(n); st = new Float32Array(n); mask = new Uint8Array(n);
       lab = new Int32Array(n); prevLab = new Int32Array(n); stack = new Int32Array(n); prevComps = [];
       dil = new Uint8Array(n); glare = new Uint8Array(n); glareT = -1e9; on = new Int32Array(n); dl = new Int32Array(n);
     }
@@ -1556,7 +1745,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       // the whole frame moves texture without brightening it, and must not restart the background every few frames.
       let jump = 0;
       for (let i = 0; i < n; i += 97) jump += g[i] - bg[i];
-      if (Math.abs(jump) / Math.ceil(n / 97) > CP.JUMP) { bg = g.slice(); noise.fill(3); warmT = t; prevComps = []; prevLab.fill(0); return { events: [], reset: true, dets: [] }; }
+      if (Math.abs(jump) / Math.ceil(n / 97) > CP.JUMP) { bg = g.slice(); noise.fill(3); warmT = t; prevComps = []; prevLab.fill(0); st.fill(0); lf.reset(); held = []; return { events: [], reset: true, dets: [] }; }
       if (t - glareT >= 1) {   // the glare map changes slowly: refresh it about once a second
         glareT = t;
         for (let i = 0; i < n; i++) mask[i] = bg[i] > CP.GLARE ? 1 : 0;
@@ -1574,14 +1763,31 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       const ys = Math.max(B, roi ? Math.floor(roi.y0) : 0), ye = Math.min(H - B, roi ? Math.ceil(roi.y1) : H);
       const xs = Math.max(B, roi ? Math.floor(roi.x0) : 0), xe = Math.min(W - B, roi ? Math.ceil(roi.x1) : W);
       mask.fill(0); let nOn = 0;
-      for (let y = ys; y < ye; y++) {
-        const r = y * W;
-        for (let x = xs; x < xe; x++) { const i = r + x; const v = g[i] - bg[i]; if (v > K * (noise[i] + 1) && !glare[i]) { mask[i] = 1; on[nOn++] = i; } }
-      }
+      const stacking = CP.STACK_S > 0; let kHi = K;
       for (let i = 0; i < n; i++) d[i] = g[i] - bg[i];
+      if (!stacking) {
+        for (let y = ys; y < ye; y++) {
+          const r = y * W;
+          for (let x = xs; x < xe; x++) { const i = r + x; const v = d[i]; if (v > K * (noise[i] + 1) && !glare[i]) { mask[i] = 1; on[nOn++] = i; } }
+        }
+      } else {
+        // The stack: a running average of the difference picture over about STACK_S seconds.
+        const as = 1 - Math.exp(-dt / CP.STACK_S);
+        // How much grain the average still holds depends on how many frames went into it. STACK_K suits 15 frames a second;
+        // when the browser manages only 7, or misses a few frames, the average is noisier and the threshold must rise with it.
+        stVar = (1 - as) * (1 - as) * stVar + as * as; kHi = K * Math.min(1, CP.STACK_K * Math.max(1, Math.sqrt(stVar / 0.1107)));
+        const kLo = kHi * CP.HYST;
+        for (let i = 0; i < n; i++) { const v = st[i] + as * (d[i] - st[i]); st[i] = v > 1e-3 || v < -1e-3 ? v : 0; }
+        let nHi = 0;
+        for (let y = ys; y < ye; y++) {
+          const r = y * W;
+          for (let x = xs; x < xe; x++) { const i = r + x; const v = st[i], th = noise[i] + 1; if (v > kLo * th && !glare[i]) { mask[i] = 1; on[nOn++] = i; if (v > kHi * th) nHi++; } }
+        }
+        if (nHi > CP.BUSY * n) nOn = n; else if (nOn > CP.BUSY * n) nOn = Math.floor(CP.BUSY * n);   // busy is judged on the strong pixels
+      }
       if (nOn > CP.BUSY * n) {   // too much changed at once (a hand, a lamp): learn the frame, report nothing
         for (let i = 0; i < n; i++) { const nb = bg[i] + al * d[i], nn = noise[i] + al * (Math.abs(d[i]) - noise[i]); bg[i] = nb > 1e-3 ? nb : 0; noise[i] = nn > 1e-3 ? nn : 0; }
-        prevComps = []; prevLab.fill(0);
+        prevComps = []; prevLab.fill(0); st.fill(0); lf.reset(); held = [];
         return { events: [], reset: false, busy: true, dets: [] };
       }
       // Close (dilate then erode) to join a track's broken pieces. dil (the dilated mask) also marks what the background must not learn.
@@ -1613,6 +1819,11 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
         }
         const a = pts.length;
         if (a < CP.AMIN) { for (const i of pts) lab[i] = -1; continue; }
+        if (stacking) {   // hysteresis: keep the blob only if enough of it is above the full threshold
+          let strong = 0;
+          for (const i of pts) if (st[i] > kHi * (noise[i] + 1) && ++strong >= CP.AMIN) break;
+          if (strong < CP.AMIN) { for (const i of pts) lab[i] = -1; continue; }
+        }
         let sx = 0, sy = 0; for (const i of pts) { sx += i % W; sy += (i / W) | 0; }
         const mx = sx / a, my = sy / a; let cxx = 0, cyy = 0, cxy = 0;
         for (const i of pts) { const dx = (i % W) - mx, dy = ((i / W) | 0) - my; cxx += dx * dx; cyy += dy * dy; cxy += dx * dy; }
@@ -1625,23 +1836,66 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
         // Line-like (long for its area) and thin (mean width area/length): fog puffs are wide.
         if (ext < CP.EXT_MIN || (ext * ext) / a < CP.LINE || a / ext > CP.WIDTH_MAX) { for (const i of pts) lab[i] = -1; continue; }
         // Inherit identity from an overlapping blob in the previous frame.
-        let id = 0, t0 = t, sent = false;
-        search: for (let k = 0; k < pts.length; k += 2) {   // any pixel of a previous-frame blob within 3 px
+        let id = 0, t0 = t, sent = false, best = null, tGrow = t, rawT = 0;
+        if (stacking) {   // every previous blob this one covers: pieces that have joined are one track, the oldest names it
+          let seen = null;
+          for (const i of pts) { const q = prevLab[i]; if (q && (!seen || !seen.has(q))) { (seen = seen || new Set()).add(q);
+            const pc = prevComps.find((c) => c.lab === q); if (!pc) continue;
+            if (!id || pc.t0 < t0) { if (id) done.set(id, t); id = pc.id; t0 = pc.t0; } else if (pc.id !== id) done.set(pc.id, t);
+            sent = sent || pc.sent; if (pc.rawT > rawT) rawT = pc.rawT; if (pc.best && (!best || pc.best.ext > best.ext)) { best = pc.best; tGrow = pc.tGrow; } } }
+        }
+        if (!id) search: for (let k = 0; k < pts.length; k += 2) {   // any pixel of a previous-frame blob within 3 px
           const i = pts[k], x = i % W, y = (i - x) / W;
           for (let yy = Math.max(0, y - 3); yy <= Math.min(H - 1, y + 3); yy++) for (let xx = Math.max(0, x - 3); xx <= Math.min(W - 1, x + 3); xx++) {
             const q = prevLab[yy * W + xx];
-            if (q) { const pc = prevComps.find((c) => c.lab === q); if (pc) { id = pc.id; t0 = pc.t0; sent = pc.sent; break search; } }
+            if (q) { const pc = prevComps.find((c) => c.lab === q); if (pc) { id = pc.id; t0 = pc.t0; sent = pc.sent; best = pc.best || null; tGrow = pc.tGrow != null ? pc.tGrow : t; rawT = pc.rawT || 0; break search; } }
           }
         }
         const sh = shape(pts, mx, my, ux, uy, pmin, ext);
-        comps.push({ lab: next, id: id || nextId++, t0, sent, a, ext, w: sh.w, sag: sh.sag, wig: sh.wig, bMean: sh.bMean, bPeak: sh.bPeak, x0: mx + ux * pmin, y0: my + uy * pmin, x1: mx + ux * pmax, y1: my + uy * pmax, cx: mx, cy: my });
+        const c = { lab: next, id: id || nextId++, t0, sent, a, ext, w: sh.w, sag: sh.sag, wig: sh.wig, bMean: sh.bMean, bPeak: sh.bPeak, x0: mx + ux * pmin, y0: my + uy * pmin, x1: mx + ux * pmax, y1: my + uy * pmax, cx: mx, cy: my };
+        if (stacking) {   // remember the track at its longest, and when it last grew by a tenth
+          if (done.has(c.id)) c.sent = true;
+          // The stack remembers a flash for a while after it has gone, so "seen for PERSIST_S" counts only the frames in
+          // which the track is there in the frame itself (its pixels, on average, one noise level above the background).
+          let sd = 0, sn = 0; for (const i of pts) { sd += d[i]; sn += noise[i] + 1; }
+          c.rawT = rawT + (sd > sn ? dt : 0);
+          if (!best || ext > best.ext * 1.1) tGrow = t;
+          c.best = !best || ext > best.ext ? { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ext, a, cx: mx, cy: my, w: sh.w, sag: sh.sag, wig: sh.wig, bMean: sh.bMean, bPeak: sh.bPeak } : best;
+          c.tGrow = tGrow;
+          if (CP.LINE_K > 0) lf.note(c.id, pts, W, H, t);
+        }
+        comps.push(c);
       }
       // Rejected blobs were marked -1 so the scan does not flood-fill them again from each of their pixels; clear them now.
       for (let i = 0; i < n; i++) if (lab[i] < 0) lab[i] = 0;
       // A blob becomes an event once, when it has been seen for PERSIST_S seconds.
-      const due = comps.filter((c) => !c.sent && t - c.t0 >= CP.PERSIST_S);
-      for (const c of due) c.sent = true;
-      const events = due.map((c) => ({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ext: c.ext, a: c.a, cx: c.cx, cy: c.cy, w: c.w, sag: c.sag, wig: c.wig, bMean: c.bMean, bPeak: c.bPeak }));
+      let events;
+      if (!stacking) {
+        const due = comps.filter((c) => !c.sent && t - c.t0 >= CP.PERSIST_S);
+        for (const c of due) c.sent = true;
+        events = due.map((c) => ({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ext: c.ext, a: c.a, cx: c.cx, cy: c.cy, w: c.w, sag: c.sag, wig: c.wig, bMean: c.bMean, bPeak: c.bPeak }));
+      } else {
+        // Stacking: a track is reported once, at its longest, when it has stopped growing (or has been held long enough),
+        // or when it fades from view before that. A track is never reported twice, however its pieces split and join.
+        events = [];
+        const here = new Set(comps.map((c) => c.id));
+        for (const c of comps) if (c.sent) done.set(c.id, t);
+        for (const c of comps) {
+          if (c.sent || done.has(c.id) || c.rawT < CP.PERSIST_S) continue;
+          if (t - c.tGrow >= CP.SETTLE_S || t - c.t0 >= CP.HOLD_S) { events.push(c.best); done.set(c.id, t); }
+        }
+        for (const c of comps) if (done.has(c.id)) c.sent = true;
+        for (const pc of prevComps) if (!pc.sent && !here.has(pc.id) && !done.has(pc.id) && pc.best && pc.rawT >= CP.PERSIST_S) { events.push(pc.best); done.set(pc.id, t); }
+        if (done.size > 400) for (const [k, v] of done) if (t - v > 10) done.delete(k);
+        if (CP.LINE_K > 0) {   // long faint trails; a blob lying on one of them is that trail's bright part, not another track
+          const lines = lf.run(st, bg, noise, glare, W, H, xs, xe, ys, ye, t);
+          // A trail's bright piece often shows first: a blob waits LINE_WAIT_S for the line it may belong to.
+          for (const e of events) held.push({ e, t });
+          held = held.filter((h) => !lf.covers(h.e));
+          events = held.filter((h) => t - h.t >= CP.LINE_WAIT_S).map((h) => h.e).concat(lines);
+          held = held.filter((h) => t - h.t < CP.LINE_WAIT_S);
+        }
+      }
       // This frame's kept blobs, for overlap linking on the next frame.
       prevLab.set(lab); prevComps = comps;
       // Background and noise follow slowly, but not under the blobs being kept (so a track does not fade into the background).
@@ -2067,11 +2321,14 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   }
 
   // ---- Log and table -----------------------------------------------------
-  const lengthMm = (q) => Math.round((q.L + 0.5) * PROFILE.mmPerStep * 10) / 10;
+  // A length is sent as one of 16 steps and shown as the middle of its step. The lowest step holds everything shorter than
+  // one step, so it is shown as "under 5": as its middle, every short camera track read "2.5 mm", as if measured (3.4).
+  const stepMm = (L, step) => (L === 0 ? `under ${step}` : Math.round((L + 0.5) * step * 10) / 10);
+  const lengthMm = (q) => stepMm(q.L, PROFILE.mmPerStep);
 
   function describe(t) {
     const deg = Math.round(t.q.A * 360 / C.GRID);
-    return `Track ${t.id}${t.shower ? ' (shower)' : ''}: starts at column ${t.q.X + 1}, row ${t.q.Y + 1} of 16, direction ${deg} degrees, length about ${lengthMm(t.q)} mm.`;
+    return `Track ${t.id}${t.shower ? ' (shower)' : ''}: starts at column ${t.q.X + 1}, row ${t.q.Y + 1} of 16, direction ${deg} degrees, length ${t.q.L ? 'about ' : ''}${lengthMm(t.q)} mm.`;
   }
 
   function addLog(t) {
@@ -2177,7 +2434,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       h = { num, X: p.X, Y: p.Y, A: p.A, L: p.L, plain: false, musical: false, at: p.at };
       state.heard.set(num, h);
       const tr = document.createElement('tr'); tr.dataset.id = num;
-      const mm = Math.round((p.L + 0.5) * RX_PROFILE.mmPerStep * 10) / 10;
+      const mm = stepMm(p.L, RX_PROFILE.mmPerStep);
       tr.innerHTML = `<td><button type="button" class="logbtn" title="Mark this track in the panels">${num}</button></td><td>${p.X + 1}, ${p.Y + 1}</td><td>${Math.round(p.A * 360 / C.GRID)}°</td><td>${mm}</td><td class="in"></td><td class="rec"></td>`;
       tr.addEventListener('click', () => pickHeard(num));
       $('rtbl').appendChild(tr);
