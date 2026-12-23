@@ -177,6 +177,10 @@ details.more[open] summary { margin-right: .4em; }
           <option value="recorded">Sender uses “Recorded Fiesta clip”</option>
         </select>
       </div>
+      <div class="ctl listen-only">
+        <label for="micSel">Microphone</label>
+        <select id="micSel"><option value="">Browser's default</option></select>
+      </div>
       <div class="ctl listen-only aud">
         <label for="level">Microphone level</label>
         <meter id="level" min="0" max="1" low="0.25" optimum="0.7" value="0"></meter>
@@ -426,7 +430,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 3.5 (22 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
+  <p class="caption" id="buildNote">Version 3.6 (23 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -894,8 +898,8 @@ details.more[open] summary { margin-right: .4em; }
  *   rx.heard               samples heard so far
  *   rx.alive               samples heard in pieces that were not pure silence: a live microphone keeps this growing
  *   rx.level               while listening: loudness (RMS, 0 to 1) of the latest piece from the microphone
- *   await rx.listen(ctx)   hear the microphone, through the audio context ctx, until rx.close()
- *   await rx.relisten(ctx) a new microphone input in place of one that has stopped; decoders, packets and counts carry on
+ *   await rx.listen(ctx, id)   hear the microphone, through the audio context ctx, until rx.close(); id: its deviceId, or none for the browser's default
+ *   await rx.relisten(ctx, id) a new microphone input in place of one that has stopped; decoders, packets and counts carry on
  *   rx.t0                  while listening: the time on ctx's clock of the first sample heard
  *   rx.capture             how the microphone is read: 'worklet', or 'script' (the older fallback)
  *
@@ -988,10 +992,10 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
 
     // The audio context's clock stops while the context is suspended and so does this, so a pause
     // leaves no gap: sample n was heard at t0 + n / sampleRate on that clock, before and after.
-    async function listen(ctx) {
+    async function listen(ctx, deviceId) {
       // Browser processing off, so the tones arrive unchanged.
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) },
       });
       // What the browser actually granted (it may not honour the request above); the run's CSV records it.
       try { const tr = stream.getAudioTracks()[0]; rx.mic = Object.assign({ label: tr.label }, tr.getSettings()); } catch (e) { rx.mic = null; }
@@ -1019,7 +1023,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     }
 
     // Microphone stopped (a phone after a call, a lock or another app): drop the old input and open a new one.
-    async function relisten(ctx) { stopInput(); await listen(ctx); }
+    async function relisten(ctx, deviceId) { stopInput(); await listen(ctx, deviceId); }
 
     function close() {
       closed = true;
@@ -2887,10 +2891,45 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   const HEAR_S = 5, MIC_DEAD_MS = 3000;
   const hear = { validSeen: 0, syncSeen: 0, validAt: -1e9, syncAt: -1e9, aliveSeen: 0, aliveAt: 0, tried: false, busy: false };
   function hearReset() { Object.assign(hear, { validSeen: 0, syncSeen: 0, validAt: -1e9, syncAt: -1e9, aliveSeen: state.rx ? state.rx.alive : 0, aliveAt: performance.now(), tried: false, busy: false }); $('micRestart').hidden = true; }
+  // Which microphone (3.6). Until then the page always took the browser's default, which need not be the one that works.
+  // Browsers give the names only once the microphone has been allowed, so the list fills in at the first Start.
+  const MIC_KEY = 'chamberMic';
+  const MIC_HELP = 'Allow the microphone from the icon at the left of the address bar, and check System Settings → Privacy & Security → Microphone.';
+  const micName = () => (state.rx && state.rx.mic && state.rx.mic.label) || 'in use';
+  async function micList() {
+    let devs = [];
+    try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications'); } catch (e) { /* no list: the default stays */ }
+    const sel = $('micSel'); let want = sel.value;
+    if (!sel.dataset.touched) try { want = localStorage.getItem(MIC_KEY) || ''; } catch (e) { /* storage unavailable */ }
+    sel.innerHTML = '';
+    const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); };
+    const inUse = !want && state.rx && state.rx.mic && state.rx.mic.label;   // say which one the default turned out to be
+    add('', 'Browser\'s default' + (inUse ? ` (${inUse.replace(/^Default - /, '')})` : devs.some((d) => d.label) ? '' : ' (press Start to see others)'));
+    devs.forEach((d, i) => add(d.deviceId, d.label || `Microphone ${i + 1}`));
+    sel.value = devs.some((d) => d.deviceId === want) ? want : '';
+  }
+  // Opens the chosen microphone; one that is gone or busy gives way to the browser's default, and the list shows that.
+  async function openMic(how) {
+    const id = $('micSel').value;
+    try { await state.rx[how](state.ctx, id); }
+    catch (e) {
+      if (!id || e.name === 'NotAllowedError') throw e;
+      $('micSel').value = ''; $('micSel').dataset.touched = '1';
+      await state.rx[how](state.ctx, '');
+    }
+    await micList();
+  }
+  $('micSel').addEventListener('change', async () => {
+    const sel = $('micSel'); sel.dataset.touched = '1';
+    try { localStorage.setItem(MIC_KEY, sel.value); } catch (e) { /* storage unavailable: this visit only */ }
+    if (!state.running || !(state.channel === 'mic' || state.channel === 'recv')) return;
+    sel.disabled = true; hear.tried = true; await micRestart(false); sel.disabled = false;
+  });
+  if (navigator.mediaDevices) { micList(); if (navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', micList); }
   async function micRestart(auto) {
     hear.busy = true;
-    try { await state.ctx.resume(); await state.rx.relisten(state.ctx); setStatus(auto ? 'The microphone had stopped; it was started again.' : 'Microphone restarted.'); $('micRestart').hidden = true; }
-    catch (e) { setStatus(`The microphone could not be started again (${e.message}).`); }
+    try { await state.ctx.resume(); await openMic('relisten'); setStatus(auto ? 'The microphone had stopped; it was started again.' : `Microphone: ${micName()}.`); $('micRestart').hidden = true; }
+    catch (e) { setStatus(`The microphone could not be started again (${e.message}). ${MIC_HELP}`); $('micRestart').hidden = false; }
     hear.aliveAt = performance.now(); hear.busy = false;
   }
   function showHearing() {
@@ -2955,10 +2994,10 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     state.recovered = { packets: state.rx.packets, stats: state.rx.stats };
     if (state.channel === 'mic' || state.channel === 'recv') {
       try {
-        await state.rx.listen(state.ctx);
+        await openMic('listen');
         hearReset();
       } catch (err) {
-        setStatus(`Microphone not available (${err.message}). ` + (state.channel === 'recv' ? 'A receiver needs one: allow it in the browser and press Start again.' : 'Choose Simulated room instead.'));
+        setStatus(`Microphone not available (${err.message}). ` + (state.channel === 'recv' ? `${MIC_HELP} Then press Start again.` : `${MIC_HELP} Or choose Simulated room.`));
         return;
       }
     }
