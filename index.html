@@ -103,7 +103,7 @@ video { display: block; width: 100%; max-width: 720px; height: auto; background:
 body[data-view="audience"] .kinds { font-size: 1.6rem; }
 .gallery { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .gallery figure { margin: 0; text-align: center; font-size: .8rem; }
-.gallery img { display: block; width: 96px; height: 96px; border: 1px solid var(--line); border-radius: 4px; }
+.gallery img { display: block; width: 128px; height: 128px; border: 1px solid var(--line); border-radius: 4px; }
 /* Hearing state (3.0; Christmas Lecture list, area 4): one word an audience can read across the room. */
 .hear { display: inline-block; padding: .2em .7em; border-radius: 999px; font-weight: 700; border: 2px solid var(--fg); }
 .hear.on { background: #1f7a3a; color: #fff; border-color: #1f7a3a; }
@@ -426,7 +426,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 3.4 (22 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
+  <p class="caption" id="buildNote">Version 3.5 (22 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -1634,6 +1634,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       if (t - lastRun >= CP.LINE_DT) {
         lastRun = t;
         for (const e of search(st, bg, noise, glare, W, H, xs, xe, ys, ye)) {
+          e.tSeen = t;   // when it looked like this: it is reported later, often after it has faded
           const ang = Math.atan2(e.y1 - e.y0, e.x1 - e.x0);
           let L = act.find((q) => { let da = Math.abs(ang - q.ang) % Math.PI; if (da > Math.PI / 2) da = Math.PI - da; return da < 0.21 && (near(q.best, e.cx, e.cy, 14) || near(e, q.best.cx, q.best.cy, 14)); });
           if (!L) { act.push({ ang, best: e, t0: t, tLast: t, n: 1, sent: false, own: false }); L = act[act.length - 1], L.sent = L.own = owned(e, t); }
@@ -1860,7 +1861,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
           let sd = 0, sn = 0; for (const i of pts) { sd += d[i]; sn += noise[i] + 1; }
           c.rawT = rawT + (sd > sn ? dt : 0);
           if (!best || ext > best.ext * 1.1) tGrow = t;
-          c.best = !best || ext > best.ext ? { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ext, a, cx: mx, cy: my, w: sh.w, sag: sh.sag, wig: sh.wig, bMean: sh.bMean, bPeak: sh.bPeak } : best;
+          c.best = !best || ext > best.ext ? { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ext, a, cx: mx, cy: my, w: sh.w, sag: sh.sag, wig: sh.wig, bMean: sh.bMean, bPeak: sh.bPeak, tSeen: t } : best;
           c.tGrow = tGrow;
           if (CP.LINE_K > 0) lf.note(c.id, pts, W, H, t);
         }
@@ -1873,7 +1874,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       if (!stacking) {
         const due = comps.filter((c) => !c.sent && t - c.t0 >= CP.PERSIST_S);
         for (const c of due) c.sent = true;
-        events = due.map((c) => ({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ext: c.ext, a: c.a, cx: c.cx, cy: c.cy, w: c.w, sag: c.sag, wig: c.wig, bMean: c.bMean, bPeak: c.bPeak }));
+        events = due.map((c) => ({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ext: c.ext, a: c.a, cx: c.cx, cy: c.cy, w: c.w, sag: c.sag, wig: c.wig, bMean: c.bMean, bPeak: c.bPeak, tSeen: t }));
       } else {
         // Stacking: a track is reported once, at its longest, when it has stopped growing (or has been held long enough),
         // or when it fades from view before that. A track is never reported twice, however its pieces split and join.
@@ -2315,7 +2316,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     if (!panel.hidden) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     let where = '';
     if (t && t.vt != null && useClip()) where = ` Video at ${t.vt.toFixed(1)} s.`;
-    else if (t && t.raw.fileT != null && CAM.fileUrl) where = ` Video at ${t.raw.fileT.toFixed(1)} s, track circled in yellow.`;
+    else if (t && t.raw.fileT != null && CAM.fileUrl) where = ` Video at ${t.raw.fileT.toFixed(1)} s, track ringed in yellow.`;
     else if (t && t.raw.ring) where = ' A live camera cannot rewind: the yellow ring shows where it was.';
     setStatus(`Track ${id}, marked in yellow in each panel.${where}` + (state.running ? ' Press Resume to carry on, or Stop chamber to end the run.' : ''));
   }
@@ -3051,7 +3052,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   // Frames are scaled to 960 px wide (the scale the detector was tuned at), turned to gray, and
   // passed to CamDetect. Each accepted track goes to sendLive() if a run is going and its class matches the tab.
   const CAM = { stream: null, gen: 0, W: 960, H: 0, lid: null, pick: null, det: null, fps: 15, lastT: 0,
-    found: { source: 0, shower: 0 }, rings: [], dets: [], gray: null, ctx: null, infoT: 0, resets: 0, busy: 0,
+    found: { source: 0, shower: 0 }, rings: [], past: [], dets: [], gray: null, ctx: null, infoT: 0, resets: 0, busy: 0,
     fileUrl: null, fileName: null,   // fileUrl: a video file playing in place of the camera
     roi: null, roiDraw: null,        // roi: detection area as fractions of the frame; roiDraw: rectangle being dragged
     focus: null };                   // focus: the ring of a track picked from the log or playhead, held on the paused video
@@ -3084,7 +3085,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
 
   // One frame loop for both sources (camera or video file): each new frame goes to camFrame().
   function startCamLoop() {
-    CAM.H = 0; CAM.lastT = 0; CAM.gapMs = 0; CAM.found = { source: 0, shower: 0 }; kindsReset(); CAM.rings = []; CAM.resets = 0; CAM.busy = 0;
+    CAM.H = 0; CAM.lastT = 0; CAM.gapMs = 0; CAM.found = { source: 0, shower: 0 }; kindsReset(); CAM.rings = []; CAM.past = []; CAM.resets = 0; CAM.busy = 0;
     const gen = ++CAM.gen, v = $('camVid');
     const next = (cb) => (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(cb) : requestAnimationFrame(cb));
     const loop = () => { if (gen !== CAM.gen) return; camFrame(performance.now()); next(loop); };
@@ -3151,6 +3152,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     if (r.reset) CAM.resets++;
     if (r.busy) CAM.busy++;
     CAM.dets = r.dets;
+    keepFrame(now / 1000);
     for (const e of r.events) camTrack(e, now);
     pumpPicker(now);
     drawCamOverlay(now, v);
@@ -3163,10 +3165,15 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     if (!CAM.lid) t.cls = 'shower';
     CAM.found[t.cls]++;
     logKind(t, e, now);
-    CAM.rings.push({ x: e.cx, y: e.cy, r: Math.max(12, e.ext / 2 + 6), cls: t.cls, at: now });
+    const ring = { x: e.cx, y: e.cy, r: Math.max(12, e.ext / 2 + 6), x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1, pad: 10 + Math.abs(e.sag || 0) };
+    CAM.rings.push({ ...ring, cls: t.cls, at: now });
     const want = state.mode === 'source' ? 'source' : 'shower';
     // Keep where and when it was seen, so the log and playhead can return to it (fileT only for a video file: a live camera cannot rewind).
-    const seen = { ring: { x: e.cx, y: e.cy, r: Math.max(12, e.ext / 2 + 6) }, fileT: CAM.fileUrl ? $('camVid').currentTime : null };
+    // The moment is when the track was clearest, not now: a track is reported up to two seconds later, when it may have faded (3.5).
+    const v = $('camVid'), late = e.tSeen == null ? 0 : Math.max(0, now / 1000 - e.tSeen);
+    let fileT = CAM.fileUrl ? v.currentTime - late : null;
+    if (fileT != null && fileT < 0) fileT = v.duration ? Math.max(0, fileT + v.duration) : 0;   // seen just before the film looped
+    const seen = { ring, fileT };
     // 3.3: not sent at once. Offered to the picker, which leaves out fog and repeats and sends the clearest when the sound is free.
     if (state.running && !state.paused && isCamera() && t.cls === want && state.channel !== 'recv') CAM.picker.offer(t, now / 1000, seen);
   }
@@ -3186,9 +3193,8 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     CAM.kinds[k]++;
     CAM.log.push({ t_s: (now - CAM.t0) / 1000, kind: k, length_mm: t.lengthMm, width_mm: t.widthMm, bend: t.sagMm != null && t.lengthMm ? t.sagMm / t.lengthMm : null,
       x_mm: (t.x - 0.5) * CAM_PROFILE.fovMm, y_mm: (t.y - 0.5) * CAM_PROFILE.fovMm, angle_deg: (t.angle * 180) / Math.PI, cls: t.cls });
-    try {   // a 96 px picture of where it was found, from the frame the detector just used
-      const S = 96, c = document.createElement('canvas'); c.width = S; c.height = S;
-      c.getContext('2d').drawImage(CAM.ctx.canvas, Math.round(e.cx - S / 2), Math.round(e.cy - S / 2), S, S, 0, 0, S, S);
+    try {
+      const c = trackPicture(e, now / 1000);
       const fig = document.createElement('figure'), img = new Image();
       img.src = c.toDataURL('image/png'); img.alt = `A ${KIND_LABEL[t.kind] || 'track'} found by the camera`;
       fig.append(img, Object.assign(document.createElement('figcaption'), { textContent: KIND_LABEL[t.kind] || 'track' }));
@@ -3196,6 +3202,45 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       while ($('gallery').children.length > GALLERY_N) $('gallery').lastChild.remove();
     } catch (err) { /* no frame to copy from: counts still go on */ }
     showKinds();
+  }
+  // The last few seconds of picture at half size, so a track can be shown as it was at its clearest (3.5).
+  const PAST_S = 3, PAST_DT = 0.1;
+  function keepFrame(t) {
+    const last = CAM.past[CAM.past.length - 1];
+    if (last && t - last.t < PAST_DT) return;
+    const w = CAM.W >> 1, h = CAM.H >> 1;
+    let f = CAM.past.length && t - CAM.past[0].t > PAST_S ? CAM.past.shift() : null;   // reuse the oldest canvas
+    if (!f || f.c.width !== w || f.c.height !== h) { f = { c: document.createElement('canvas') }; f.c.width = w; f.c.height = h; }
+    f.c.getContext('2d', { willReadFrequently: true }).drawImage(CAM.ctx.canvas, 0, 0, w, h); f.t = t;
+    CAM.past.push(f);
+  }
+  // A square picture holding the whole track, from the frames round its clearest moment: averaged, so grain fades and the
+  // trail stays, then stretched in contrast. A small yellow tick beyond each end says which trail is meant.
+  function trackPicture(e, now) {
+    const S = 192, c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }); c.width = S; c.height = S;
+    const at = e.tSeen == null ? now : e.tSeen, side = Math.min(CAM.W, CAM.H, Math.max(120, e.ext * 1.35));
+    const mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
+    const left = Math.max(0, Math.min(CAM.W - side, mx - side / 2)), top = Math.max(0, Math.min(CAM.H - side, my - side / 2));
+    let fr = CAM.past.filter((f) => f.t >= at - 0.2 && f.t <= at + 0.1);
+    if (!fr.length) fr = CAM.past.length ? [CAM.past.reduce((a, b) => (Math.abs(b.t - at) < Math.abs(a.t - at) ? b : a))] : [{ c: CAM.ctx.canvas }];
+    fr.forEach((f, k) => { const q = f.c.width / CAM.W; x.globalAlpha = 1 / (k + 1); x.drawImage(f.c, left * q, top * q, side * q, side * q, 0, 0, S, S); });
+    x.globalAlpha = 1;
+    const im = x.getImageData(0, 0, S, S), d = im.data, v = [];
+    for (let i = 0; i < d.length; i += 4) v.push((d[i] + d[i + 1] + d[i + 2]) / 3);
+    v.sort((a, b) => a - b);
+    const lo = v[Math.floor(v.length * 0.02)], g = Math.min(6, 235 / Math.max(1, v[Math.floor(v.length * 0.997)] - lo));
+    for (let i = 0; i < d.length; i += 4) { const l = (d[i] + d[i + 1] + d[i + 2]) / 3; for (let j = 0; j < 3; j++) d[i + j] = d[i + j] - l + (l - lo) * g; }   // brightness only: stretching colour too turns the plate red
+    x.putImageData(im, 0, 0);
+    const k = S / side, L = Math.hypot(e.x1 - e.x0, e.y1 - e.y0) || 1, ux = (e.x1 - e.x0) / L, uy = (e.y1 - e.y0) / L;
+    x.strokeStyle = '#ffd400'; x.lineWidth = 3; x.beginPath();
+    for (const [px, py, s] of [[e.x0, e.y0, -1], [e.x1, e.y1, 1]]) { const X = (px - left) * k, Y = (py - top) * k; x.moveTo(X + s * ux * 6, Y + s * uy * 6); x.lineTo(X + s * ux * 18, Y + s * uy * 18); }
+    x.stroke();
+    return c;
+  }
+  // Outline round a track: a rounded band along it, so a long trail is ringed closely instead of by a circle as wide as it is long.
+  function ringPath(ctx, r, pad) {
+    const a = Math.atan2(r.y1 - r.y0, r.x1 - r.x0);
+    ctx.beginPath(); ctx.arc(r.x0, r.y0, pad, a + Math.PI / 2, a + 1.5 * Math.PI); ctx.arc(r.x1, r.y1, pad, a - Math.PI / 2, a + Math.PI / 2); ctx.closePath();
   }
   function showKinds() {
     const k = CAM.kinds, n = CAM.log.length, mins = (performance.now() - CAM.t0) / 60000;
@@ -3225,11 +3270,14 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     ctx.clearRect(0, 0, cv.width, cv.height);
     if (CAM.focus) {   // the track picked from the log or playhead: held until Resume or a new run
       // Sized for the screen: the frame is often shown at a third of its size, so scale the ring and label up to match.
-      const f = CAM.focus, k = Math.max(1, cv.width / Math.max(1, cv.getBoundingClientRect().width)), R = Math.max(f.r + 4, 16 * k);
+      const f = CAM.focus, k = Math.max(1, cv.width / Math.max(1, cv.getBoundingClientRect().width)), pad = Math.max(f.pad + 4, 12 * k);
       ctx.strokeStyle = '#ffd400'; ctx.lineWidth = 3 * k;
-      ctx.beginPath(); ctx.arc(f.x, f.y, R, 0, 2 * Math.PI); ctx.stroke();
+      ringPath(ctx, f, pad); ctx.stroke();
       ctx.font = `bold ${Math.round(16 * k)}px system-ui, sans-serif`; ctx.fillStyle = '#ffd400';
-      ctx.fillText(`#${f.id}`, f.x + R + 4 * k, f.y - R * 0.6);
+      // The number goes to the right of the right-hand end, or where the picture ends there, to the left of the other one.
+      const [a, b] = f.x1 > f.x0 ? [{ x: f.x0, y: f.y0 }, { x: f.x1, y: f.y1 }] : [{ x: f.x1, y: f.y1 }, { x: f.x0, y: f.y0 }];
+      const label = `#${f.id}`, w = ctx.measureText(label).width, gap = pad + 4 * k, right = b.x + gap + w <= cv.width;
+      ctx.fillText(label, right ? b.x + gap : Math.max(0, a.x - gap - w), Math.max(16 * k, right ? b.y : a.y));
     }
     if (CAM.lid) {
       ctx.setLineDash([6, 6]); ctx.strokeStyle = '#f0a35e'; ctx.lineWidth = 2;
@@ -3249,7 +3297,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     for (const r of CAM.rings) {
       ctx.globalAlpha = 1 - (now - r.at) / 3000;
       ctx.strokeStyle = r.cls === 'source' ? '#f0a35e' : '#4fd1c5';
-      ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, 2 * Math.PI); ctx.stroke();
+      ringPath(ctx, r, r.pad); ctx.stroke();
     }
     ctx.globalAlpha = 1;
     if (now - CAM.infoT > 500) {
