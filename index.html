@@ -99,6 +99,24 @@ video { display: block; width: 100%; max-width: 720px; height: auto; background:
 .caption { color: var(--muted); font-size: .92rem; margin: .6em 0 0; }
 .status { font-weight: 600; min-height: 1.5em; }
 /* Counts by kind and the latest tracks (3.2; Christmas Lecture list, area 3: useful outputs for a class). */
+.tally { display: flex; flex-wrap: wrap; gap: 6px; }
+.tally div { border: 1px solid var(--line); border-radius: 4px; padding: 6px 12px; min-width: 6.5em; }
+.tally dt { font-size: .9rem; }
+.tally dd { margin: 0; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tally b { display: block; font-size: 1.6rem; color: var(--fg); }
+body[data-view="audience"] .tally { margin: 4px 0 0; }   /* one low line, to leave the height to the picture */
+body[data-view="audience"] .tally div { display: flex; gap: 8px; align-items: baseline; padding: 0 10px; min-width: 0; }
+body[data-view="audience"] .tally b { font-size: 1.4rem; }
+body[data-view="audience"] .tally dd span { display: none; }
+body[data-view="audience"] #kindCounts { font-size: 1rem; margin: 4px 0 0; }
+/* Only the simulated source makes showers (several tracks at once), so only there does the table have the column (3.7). */
+body:not([data-showers]) .shw { display: none; }
+.gallery figure.current img { outline: 4px solid #ffd400; }
+/* The picture of the picked track, held in view whatever part of the page is showing (3.7). */
+#pickCard { position: fixed; right: 16px; bottom: 16px; z-index: 5; margin: 0; padding: 8px; background: var(--panel); border: 3px solid #ffd400; border-radius: 6px; box-shadow: 0 2px 12px rgba(0, 0, 0, .4); }
+#pickCard[hidden] { display: none; }
+#pickCard img { display: block; width: 192px; height: 192px; }
+#pickCard figcaption { display: flex; justify-content: space-between; align-items: center; gap: 8px; max-width: 192px; margin-top: 4px; }
 .kinds { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
 body[data-view="audience"] .kinds { font-size: 1.6rem; }
 .gallery { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
@@ -109,6 +127,7 @@ body[data-view="audience"] .kinds { font-size: 1.6rem; }
 .hear.on { background: #1f7a3a; color: #fff; border-color: #1f7a3a; }
 .hear.tones { background: #b7791f; color: #fff; border-color: #b7791f; }
 .hear.off { background: var(--panel); color: var(--fg); }
+.hear.idle { border-color: transparent; padding: .2em 0; font-weight: 400; }   /* plain text: as a pill it was taken for a button (3.7) */
 .hear.bad { background: #a12b2b; color: #fff; border-color: #a12b2b; }
 body[data-view="audience"] .hear { font-size: 2.2rem; }
 .stats { font-variant-numeric: tabular-nums; font-size: .95rem; }
@@ -184,16 +203,16 @@ details.more[open] summary { margin-right: .4em; }
       <div class="ctl listen-only aud">
         <label for="level">Microphone level</label>
         <meter id="level" min="0" max="1" low="0.25" optimum="0.7" value="0"></meter>
-        <output id="levelOut" for="level">not listening</output>
+        <output id="levelOut" for="level">not started</output>
       </div>
       <div class="ctl listen-only aud">
         <label for="hearState">Hearing</label>
-        <output id="hearState" class="hear off">not listening</output>
+        <output id="hearState" class="hear idle">starts when you press Start</output>
         <button id="micRestart" type="button" hidden>Restart microphone</button>
       </div>
       <div class="ctl listen-only aud">
         <label for="linkOut">Link, last 10 seconds</label>
-        <output id="linkOut">not listening</output>
+        <output id="linkOut">not started</output>
       </div>
       <div class="ctl tx-only">
         <label for="tones">Sound</label>
@@ -266,6 +285,7 @@ details.more[open] summary { margin-right: .4em; }
       <p class="stats" id="camInfo" aria-live="polite">Camera starting…</p>
       <div id="kindPanel">
         <p class="kinds" id="kindCounts">No tracks yet.</p>
+        <dl class="tally" id="tally" aria-label="Tracks found by the camera, by type"></dl>
         <div class="gallery" id="gallery" aria-label="The latest tracks, as the camera saw them"></div>
         <button id="saveTracksBtn" type="button">Save tracks (CSV)</button>
       </div>
@@ -336,6 +356,11 @@ details.more[open] summary { margin-right: .4em; }
     </p>
   </section>
 
+  <figure id="pickCard" hidden>
+    <img id="pickImg" alt="">
+    <figcaption><span id="pickText"></span><button id="pickClose" type="button" aria-label="Close this picture">×</button></figcaption>
+  </figure>
+
   <section aria-labelledby="log-h" class="tx-only aud-hide">
     <h2 id="log-h">Event log</h2>
     <ol id="log" class="log" aria-label="Event log, newest last"></ol>
@@ -348,7 +373,7 @@ details.more[open] summary { margin-right: .4em; }
     <table>
       <caption>Tracks sent and whether each was recovered</caption>
       <thead>
-        <tr><th scope="col">#</th><th scope="col">Start (column, row)</th><th scope="col">Direction</th><th scope="col">Length (mm, about)</th><th scope="col">Shower</th><th scope="col">Recovered</th></tr>
+        <tr><th scope="col">#</th><th scope="col">Start (column, row)</th><th scope="col">Direction</th><th scope="col">Length (mm, about)</th><th scope="col">Type</th><th scope="col" class="shw">Shower</th><th scope="col">Recovered</th></tr>
       </thead>
       <tbody id="tbl"></tbody>
     </table>
@@ -361,7 +386,7 @@ details.more[open] summary { margin-right: .4em; }
     <table>
       <caption>Tracks heard by this device</caption>
       <thead>
-        <tr><th scope="col">#</th><th scope="col">Start (column, row)</th><th scope="col">Direction</th><th scope="col">Length (mm, about)</th><th scope="col">Heard in</th><th scope="col">Matches sent</th></tr>
+        <tr><th scope="col">#</th><th scope="col">Start (column, row)</th><th scope="col">Direction</th><th scope="col">Length (mm, about)</th><th scope="col">Type</th><th scope="col">Heard in</th><th scope="col">Matches sent</th></tr>
       </thead>
       <tbody id="rtbl"></tbody>
     </table>
@@ -430,7 +455,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 3.6 (23 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
+  <p class="caption" id="buildNote">Version 3.7 (23 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -2297,6 +2322,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     if (useClip() && t.vt != null) { $('vid').pause(); $('vid').currentTime = t.vt; return; }
     if (isCamera() && t.raw.ring) {
       CAM.focus = { ...t.raw.ring, id: t.id };
+      showPick(t);
       const v = $('camVid');
       if (CAM.fileUrl && t.raw.fileT != null) {
         v.pause(); CAM.H = 0;   // a fresh detector after the jump, so the cut does not read as new tracks
@@ -2305,6 +2331,18 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       } else drawCamOverlay(performance.now(), v);   // live camera: show where it was; the picture itself cannot rewind
     }
   }
+
+  // The picked track's own picture, beside its marks: a card that stays in view, and an outline if it is still in the gallery (3.7).
+  function showPick(t) {
+    const pic = t && t.raw.pic;
+    $('pickCard').hidden = !pic;
+    document.querySelectorAll('#gallery .current').forEach((f) => f.classList.remove('current'));
+    if (!pic) return;
+    $('pickImg').src = pic; $('pickImg').alt = `Track ${t.id} as the camera saw it`;
+    $('pickText').textContent = `Track ${t.id}: ${kindLabel(t.raw.kind)}, ${lengthMm(t.q)} mm`;
+    const fig = [...$('gallery').children].find((f) => f.firstChild.src === pic); if (fig) fig.classList.add('current');
+  }
+  $('pickClose').addEventListener('click', () => showPick(null));
 
   // Event log click: the same as dragging the playhead to that track (pauses a run; Resume carries on).
   function goToTrack(id) {
@@ -2317,7 +2355,8 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     const li = document.querySelector(`#log li[data-id="${id}"]`); if (li) li.classList.add('current');
     const row = document.querySelector(`#tbl tr[data-id="${id}"]`); if (row) row.classList.add('current');
     const t = state.truth[id - 1], panel = useClip() ? $('videoPanel') : $('camPanel');
-    if (!panel.hidden) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // To the video itself, at the top: its panel can be taller than the window, and the mark must be seen with the card (3.7).
+    if (!panel.hidden) (useClip() ? panel : panel.querySelector('.camwrap')).scrollIntoView({ block: 'start', behavior: 'smooth' });
     let where = '';
     if (t && t.vt != null && useClip()) where = ` Video at ${t.vt.toFixed(1)} s.`;
     else if (t && t.raw.fileT != null && CAM.fileUrl) where = ` Video at ${t.raw.fileT.toFixed(1)} s, track ringed in yellow.`;
@@ -2354,7 +2393,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     tr.dataset.id = t.id;
     const deg = Math.round(t.q.A * 360 / C.GRID);
     // The number is a button, for the keyboard; a click anywhere on the row does the same.
-    tr.innerHTML = `<td><button type="button" class="logbtn" title="Go to this track">${t.id}</button></td><td>${t.q.X + 1}, ${t.q.Y + 1}</td><td>${deg}°</td><td>${lengthMm(t.q)}</td><td>${t.shower ? 'yes' : ''}</td><td class="rec">${state.channel === 'send' ? 'not known here' : 'pending'}</td>`;
+    tr.innerHTML = `<td><button type="button" class="logbtn" title="Go to this track">${t.id}</button></td><td>${t.q.X + 1}, ${t.q.Y + 1}</td><td>${deg}°</td><td>${lengthMm(t.q)}</td><td>${kindLabel(t.raw.kind)}</td><td class="shw">${t.shower ? 'yes' : ''}</td><td class="rec">${state.channel === 'send' ? 'not known here' : 'pending'}</td>`;
     tr.addEventListener('click', () => goToTrack(t.id));
     $('tbl').appendChild(tr);
     while ($('tbl').children.length > TABLE_MAX) $('tbl').removeChild($('tbl').firstChild);
@@ -2440,7 +2479,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       state.heard.set(num, h);
       const tr = document.createElement('tr'); tr.dataset.id = num;
       const mm = stepMm(p.L, RX_PROFILE.mmPerStep);
-      tr.innerHTML = `<td><button type="button" class="logbtn" title="Mark this track in the panels">${num}</button></td><td>${p.X + 1}, ${p.Y + 1}</td><td>${Math.round(p.A * 360 / C.GRID)}°</td><td>${mm}</td><td class="in"></td><td class="rec"></td>`;
+      tr.innerHTML = `<td><button type="button" class="logbtn" title="Mark this track in the panels">${num}</button></td><td>${p.X + 1}, ${p.Y + 1}</td><td>${Math.round(p.A * 360 / C.GRID)}°</td><td>${mm}</td><td>${kindLabel(C.shapeOf(p).kind)}</td><td class="in"></td><td class="rec"></td>`;
       tr.addEventListener('click', () => pickHeard(num));
       $('rtbl').appendChild(tr);
       while ($('rtbl').children.length > TABLE_MAX) $('rtbl').removeChild($('rtbl').firstChild);
@@ -2890,6 +2929,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
   // interruption): it is reopened once by itself, then the page says so and offers a button.
   const HEAR_S = 5, MIC_DEAD_MS = 3000;
   const hear = { validSeen: 0, syncSeen: 0, validAt: -1e9, syncAt: -1e9, aliveSeen: 0, aliveAt: 0, tried: false, busy: false };
+  function hearIdle() { $('hearState').className = 'hear idle'; $('hearState').textContent = 'starts when you press Start'; }
   function hearReset() { Object.assign(hear, { validSeen: 0, syncSeen: 0, validAt: -1e9, syncAt: -1e9, aliveSeen: state.rx ? state.rx.alive : 0, aliveAt: performance.now(), tried: false, busy: false }); $('micRestart').hidden = true; }
   // Which microphone (3.6). Until then the page always took the browser's default, which need not be the one that works.
   // Browsers give the names only once the microphone has been allowed, so the list fills in at the first Start.
@@ -2965,10 +3005,10 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     state.rx = null; state.recovered = null; state.head = null; cmpReset();
     state.heard = new Map(); state.rxLast = {}; state.rxPick = null; state.pasted = null; $('rtbl').innerHTML = '';
     $('pasteBox').hidden = true; delete document.body.dataset.cmp; cmpMenu();
-    linkNotes = []; $('linkOut').textContent = 'not listening'; $('hearState').className = 'hear off'; $('hearState').textContent = 'not listening'; $('micRestart').hidden = true;
+    linkNotes = []; $('linkOut').textContent = 'not started'; hearIdle(); $('micRestart').hidden = true;
     $('log').innerHTML = ''; $('tbl').innerHTML = '';
     if (CLIP_URL) $('vid').pause();
-    redrawAll(); updateHead();
+    showPick(null); redrawAll(); updateHead();
   }
 
   async function start() {
@@ -3030,7 +3070,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     }
     else if (isCamera()) {
       // No scheduler: camTrack() sends each track the detector accepts. A video file left paused by the log plays again.
-      CAM.focus = null;
+      CAM.focus = null; showPick(null);
       if (CAM.fileUrl && $('camVid').paused) { CAM.H = 0; $('camVid').play().catch(() => {}); }
       setStatus('Live camera running. Each track is sent when the detector accepts it, so it arrives at least half a second after it appears.'
         + (CAM.lid ? '' : ' The lid is not set, so every track counts as a shower until you set it.'));
@@ -3060,7 +3100,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
       v.play().catch((err) => setStatus(`The video could not play (${err.message}).`));
     } else if (isRecorded()) scheduleLive();
     else if (isCamera()) {   // the detector sends tracks as it finds them; a paused video file plays on
-      CAM.focus = null;
+      CAM.focus = null; showPick(null);
       if (CAM.fileUrl && $('camVid').paused) { CAM.H = 0; $('camVid').play().catch(() => {}); }
     }
     else scheduleNext();
@@ -3074,7 +3114,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     state.paused = false; $('resumeBtn').hidden = true;
     state.running = false;
     clearTimeout(state.timer); clearInterval(state.timer); clearInterval(state.drawTimer);
-    $('hearState').className = 'hear off'; $('hearState').textContent = 'not listening'; $('micRestart').hidden = true;
+    hearIdle(); $('micRestart').hidden = true;
     if (wasPaused) {   // drop tones still queued at the pause, so they do not play into the next run
       state.tx.silence();
       await state.ctx.resume();
@@ -3203,7 +3243,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     const t = CamDetect.chamberToTrack(e, lid);
     if (!CAM.lid) t.cls = 'shower';
     CAM.found[t.cls]++;
-    logKind(t, e, now);
+    const pic = logKind(t, e, now);
     const ring = { x: e.cx, y: e.cy, r: Math.max(12, e.ext / 2 + 6), x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1, pad: 10 + Math.abs(e.sag || 0) };
     CAM.rings.push({ ...ring, cls: t.cls, at: now });
     const want = state.mode === 'source' ? 'source' : 'shower';
@@ -3212,7 +3252,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     const v = $('camVid'), late = e.tSeen == null ? 0 : Math.max(0, now / 1000 - e.tSeen);
     let fileT = CAM.fileUrl ? v.currentTime - late : null;
     if (fileT != null && fileT < 0) fileT = v.duration ? Math.max(0, fileT + v.duration) : 0;   // seen just before the film looped
-    const seen = { ring, fileT };
+    const seen = { ring, fileT, pic };
     // 3.3: not sent at once. Offered to the picker, which leaves out fog and repeats and sends the clearest when the sound is free.
     if (state.running && !state.paused && isCamera() && t.cls === want && state.channel !== 'recv') CAM.picker.offer(t, now / 1000, seen);
   }
@@ -3225,22 +3265,25 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
 
   // Counts by kind, rate per minute, the latest tracks as pictures, and a CSV of every track (3.2; area 3). Kept for as long
   // as the camera or video runs, Start pressed or not, so a page left by a chamber counts by itself.
-  const KIND_LABEL = { muon: 'muon', electron: 'electron', alpha: 'alpha', fog: 'fog or unsure', unsure: 'fog or unsure' }, GALLERY_N = 8;
+  const KIND_LABEL = { muon: 'muon', electron: 'electron', alpha: 'alpha', fog: 'fog or unsure', unsure: 'fog or unsure', other: 'fog or unsure' }, GALLERY_N = 8;
+  const kindLabel = (k) => KIND_LABEL[k] || '';   // empty where the source gives no kind (the recorded clip)
   function kindsReset() { CAM.kinds = { muon: 0, electron: 0, alpha: 0, other: 0 }; CAM.log = []; CAM.t0 = performance.now(); $('gallery').innerHTML = ''; showKinds(); }
   function logKind(t, e, now) {
     const k = t.kind in CAM.kinds ? t.kind : 'other';
     CAM.kinds[k]++;
     CAM.log.push({ t_s: (now - CAM.t0) / 1000, kind: k, length_mm: t.lengthMm, width_mm: t.widthMm, bend: t.sagMm != null && t.lengthMm ? t.sagMm / t.lengthMm : null,
       x_mm: (t.x - 0.5) * CAM_PROFILE.fovMm, y_mm: (t.y - 0.5) * CAM_PROFILE.fovMm, angle_deg: (t.angle * 180) / Math.PI, cls: t.cls });
+    let pic = null;
     try {
       const c = trackPicture(e, now / 1000);
       const fig = document.createElement('figure'), img = new Image();
-      img.src = c.toDataURL('image/png'); img.alt = `A ${KIND_LABEL[t.kind] || 'track'} found by the camera`;
+      pic = img.src = c.toDataURL('image/jpeg', 0.85);   // kept with each track sent, so small: about a tenth of a PNG img.alt = `A ${KIND_LABEL[t.kind] || 'track'} found by the camera`;
       fig.append(img, Object.assign(document.createElement('figcaption'), { textContent: KIND_LABEL[t.kind] || 'track' }));
       $('gallery').prepend(fig);
       while ($('gallery').children.length > GALLERY_N) $('gallery').lastChild.remove();
     } catch (err) { /* no frame to copy from: counts still go on */ }
     showKinds();
+    return pic;
   }
   // The last few seconds of picture at half size, so a track can be shown as it was at its clearest (3.5).
   const PAST_S = 3, PAST_DT = 0.1;
@@ -3264,10 +3307,11 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     if (!fr.length) fr = CAM.past.length ? [CAM.past.reduce((a, b) => (Math.abs(b.t - at) < Math.abs(a.t - at) ? b : a))] : [{ c: CAM.ctx.canvas }];
     fr.forEach((f, k) => { const q = f.c.width / CAM.W; x.globalAlpha = 1 / (k + 1); x.drawImage(f.c, left * q, top * q, side * q, side * q, 0, 0, S, S); });
     x.globalAlpha = 1;
-    const im = x.getImageData(0, 0, S, S), d = im.data, v = [];
-    for (let i = 0; i < d.length; i += 4) v.push((d[i] + d[i + 1] + d[i + 2]) / 3);
-    v.sort((a, b) => a - b);
-    const lo = v[Math.floor(v.length * 0.02)], g = Math.min(6, 235 / Math.max(1, v[Math.floor(v.length * 0.997)] - lo));
+    const im = x.getImageData(0, 0, S, S), d = im.data, hist = new Uint32Array(256);
+    for (let i = 0; i < d.length; i += 4) hist[Math.round((d[i] + d[i + 1] + d[i + 2]) / 3)]++;
+    // Counted, not sorted: sorting every pixel for every track slowed a busy page, and a slow page finds false tracks (3.7).
+    const level = (q) => { let l = 0; for (let n = hist[0]; n <= S * S * q && l < 255;) n += hist[++l]; return l; };
+    const lo = level(0.02), g = Math.min(6, 235 / Math.max(1, level(0.997) - lo));
     for (let i = 0; i < d.length; i += 4) { const l = (d[i] + d[i + 1] + d[i + 2]) / 3; for (let j = 0; j < 3; j++) d[i + j] = d[i + j] - l + (l - lo) * g; }   // brightness only: stretching colour too turns the plate red
     x.putImageData(im, 0, 0);
     const k = S / side, L = Math.hypot(e.x1 - e.x0, e.y1 - e.y0) || 1, ux = (e.x1 - e.x0) / L, uy = (e.y1 - e.y0) / L;
@@ -3282,10 +3326,14 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     ctx.beginPath(); ctx.arc(r.x0, r.y0, pad, a + Math.PI / 2, a + 1.5 * Math.PI); ctx.arc(r.x1, r.y1, pad, a - Math.PI / 2, a + Math.PI / 2); ctx.closePath();
   }
   function showKinds() {
-    const k = CAM.kinds, n = CAM.log.length, mins = (performance.now() - CAM.t0) / 60000;
+    const sent = { muon: 0, electron: 0, alpha: 0, other: 0 };   // those in the event table: the sound has room for only some
+    if (isCamera()) for (const t of state.truth) sent[t.raw.kind in sent ? t.raw.kind : 'other']++;
+    $('tally').innerHTML = [['muon', 'Muons'], ['electron', 'Electrons'], ['alpha', 'Alphas'], ['other', 'Fog or unsure']]
+      .map(([key, name]) => `<div><dt>${name}</dt><dd><b>${CAM.kinds[key]}</b><span>${sent[key]} sent as sound</span></dd></div>`).join('');
+    const n = CAM.log.length, mins = (performance.now() - CAM.t0) / 60000;
     if (!n) { $('kindCounts').textContent = 'No tracks yet.'; return; }
     const last = CAM.log.filter((r) => r.t_s >= (performance.now() - CAM.t0) / 1000 - 60).length;
-    $('kindCounts').textContent = `Tracks: ${n} (muons ${k.muon}, electrons ${k.electron}, alphas ${k.alpha}, fog or unsure ${k.other}). `
+    $('kindCounts').textContent = `Tracks: ${n}. `
       + `Last minute: ${last}. Average: ${(n / Math.max(mins, 1 / 60)).toFixed(1)} a minute over ${mins.toFixed(1)} min.`
       + (CAM.picker && CAM.picker.stats.offered ? ` Sound: ${CAM.picker.stats.sent} sent, the clearest first; left out ${CAM.picker.stats.fog} fog or unsure, ${CAM.picker.stats.repeats} repeats, ${CAM.picker.stats.late} too late.` : '');
   }
@@ -3398,6 +3446,7 @@ window.LIVE_DATA = {"fovMm":170.0,"mmPerStep":0.5,"lid":{"x":0.5,"y":0.5,"r":0.2
     $('recTitle').textContent = state.channel === 'recv' ? '3 · Recovered from the sound' : '3 · Original and recovered';
     $('rate').disabled = state.source !== 'sim';
     $('showerOpt').hidden = state.mode === 'source' || state.source !== 'sim';
+    document.body.toggleAttribute('data-showers', !$('showerOpt').hidden);
     applyCaptions();
   }
 
