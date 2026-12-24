@@ -136,6 +136,12 @@ li.current { font-weight: 600; }
 #tbl tr { cursor: pointer; }
 #tbl tr:hover td { background: rgba(127, 127, 127, .12); }
 #tbl tr.current td { font-weight: 600; background: rgba(255, 212, 0, .22); }
+.sortbtn { all: unset; cursor: pointer; }
+.sortbtn::after { content: ' ↕'; opacity: .45; }
+th[aria-sort="ascending"] .sortbtn::after { content: ' ▲'; opacity: 1; }
+th[aria-sort="descending"] .sortbtn::after { content: ' ▼'; opacity: 1; }
+.sortbtn:hover { text-decoration: underline; }
+.sortbtn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 table { border-collapse: collapse; width: 100%; font-size: .92rem; }
 th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 4px 8px; }
 .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: .92rem; color: var(--muted); }
@@ -351,7 +357,7 @@ details.more[open] summary { margin-right: .4em; }
   <section aria-labelledby="tbl-h" class="tx-only aud-hide">
     <h2 id="tbl-h">Event table</h2>
     <p class="caption">The same information as the panels, as text. Start cell and direction are the quantized values that were sent.
-      Click a row (or its number) to go to that track, as with the event log. The table keeps the newest 500 tracks.</p>
+      Click a row (or its number) to go to that track, as with the event log. Click a column heading to sort by it, and again to reverse. The table keeps the newest 500 tracks.</p>
     <table>
       <caption>Tracks sent and whether each was recovered</caption>
       <thead>
@@ -364,7 +370,7 @@ details.more[open] summary { margin-right: .4em; }
   <section aria-labelledby="rtbl-h" class="recv-only aud-hide">
     <h2 id="rtbl-h">Tracks heard</h2>
     <p class="caption">One row for each track that passed the check, numbered as the sender numbers them (worked out from the sequence
-      numbers; a number that is skipped was not heard). Click a row to mark that track in yellow in the panels. The table keeps the newest 500.</p>
+      numbers; a number that is skipped was not heard). Click a row to mark that track in yellow in the panels. Click a column heading to sort by it, and again to reverse. The table keeps the newest 500.</p>
     <table>
       <caption>Tracks heard by this device</caption>
       <thead>
@@ -437,7 +443,7 @@ details.more[open] summary { margin-right: .4em; }
       </ul>
     </details>
   </section>
-  <p class="caption" id="buildNote">Version 3.8 (23 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
+  <p class="caption" id="buildNote">Version 3.9 (23 December 2026), tone sets 3: the pitches of tone sets 2 (plain tones 2000 to 2900 Hz, musical notes 216 to 1944 Hz), ten 72 ms tones a track carrying its kind, width and bend.
     Two devices must both run this build: earlier builds used 500 to 1400 Hz, and the two do not hear each other.</p>
 </main>
 
@@ -2357,9 +2363,52 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
     tr.innerHTML = `<td><button type="button" class="logbtn" title="Go to this track">${t.id}</button></td><td>${t.q.X + 1}, ${t.q.Y + 1}</td><td>${deg}°</td><td>${lengthMm(t.q)}</td><td>${kindLabel(t.raw.kind)}</td><td class="shw">${t.shower ? 'yes' : ''}</td><td class="rec">${state.channel === 'send' ? 'not known here' : 'pending'}</td>`;
     tr.addEventListener('click', () => goToTrack(t.id));
     $('tbl').appendChild(tr);
-    while ($('tbl').children.length > TABLE_MAX) $('tbl').removeChild($('tbl').firstChild);
+    dropOldest($('tbl'));
   }
   const TABLE_MAX = 500;   // newest tracks kept in the table, to keep the page light on long runs
+  // The oldest row is the one with the lowest track number: in a sorted table (3.9) it need not be the first.
+  function dropOldest(tb) {
+    while (tb.children.length > TABLE_MAX) tb.removeChild([...tb.children].reduce((a, b) => (+b.dataset.id < +a.dataset.id ? b : a)));
+  }
+
+  // Sorting by a column (3.9): a click on a heading sorts by it, a second click reverses. Cells compare by the numbers in them
+  // ("3, 12" by column, then row; "under 5" as 5, below 7.5), else as words; empty cells stay last either way. Equal rows
+  // keep the order they had. A sorted table stays sorted as rows are added and cells change during a run.
+  function sortable(tb) {
+    const heads = [...tb.closest('table').querySelectorAll('th')];
+    let col = -1, dir = 1;
+    const nums = (s) => (s.match(/\d+(\.\d+)?/g) || []).map(Number);
+    const compare = (a, b) => {
+      if (!a.s || !b.s) return !a.s - !b.s;
+      if (!a.n.length || !b.n.length) return dir * a.s.localeCompare(b.s);
+      const i = a.n.findIndex((v, k) => v !== b.n[k]);
+      return i < 0 ? 0 : dir * (a.n[i] - b.n[i]);
+    };
+    const sort = () => {
+      if (col < 0) return;
+      const rows = [...tb.children].map((tr) => { const s = tr.children[col].textContent; return { tr, s, n: nums(s) }; });
+      const sorted = [...rows].sort(compare);
+      if (sorted.every((x, i) => x === rows[i])) return;
+      const focus = document.activeElement;
+      tb.append(...sorted.map((x) => x.tr));
+      if (tb.contains(focus)) focus.focus({ preventScroll: true });   // moving a row drops the keyboard focus inside it
+      watch.takeRecords();   // our own moves are not news
+    };
+    const watch = new MutationObserver(sort);
+    watch.observe(tb, { childList: true, subtree: true });
+    heads.forEach((th, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'sortbtn'; b.textContent = th.textContent; b.title = 'Sort by this column; click again to reverse';
+      b.addEventListener('click', () => {
+        dir = col === i ? -dir : 1; col = i;
+        heads.forEach((h) => h.removeAttribute('aria-sort'));
+        th.setAttribute('aria-sort', dir > 0 ? 'ascending' : 'descending');
+        sort();
+      });
+      th.replaceChildren(b);
+    });
+  }
+  ['tbl', 'rtbl', 'savedTbl'].forEach((id) => sortable($(id)));
 
   // ---- Comparison: sent against received ------------------------------------
   // This exists only because one page holds both ends. It reads the sender's tracks and the receiver's packets and
@@ -2443,7 +2492,7 @@ registerProcessor('chamber-tap', class extends AudioWorkletProcessor {
       tr.innerHTML = `<td><button type="button" class="logbtn" title="Mark this track in the panels">${num}</button></td><td>${p.X + 1}, ${p.Y + 1}</td><td>${Math.round(p.A * 360 / C.GRID)}°</td><td>${mm}</td><td>${kindLabel(C.shapeOf(p).kind)}</td><td class="in"></td><td class="rec"></td>`;
       tr.addEventListener('click', () => pickHeard(num));
       $('rtbl').appendChild(tr);
-      while ($('rtbl').children.length > TABLE_MAX) $('rtbl').removeChild($('rtbl').firstChild);
+      dropOldest($('rtbl'));
     }
     h[p.ch] = true;
     const cell = document.querySelector(`#rtbl tr[data-id="${num}"] .in`);
